@@ -53,12 +53,24 @@ class LayoutGenerator:
             return None
         return self._mixed_transforms
 
+    @property
+    def image_transforms(self) -> ImageTransformPack | None:
+        """Stroke/background transforms baked into the next generated pages."""
+        if self._pure_image_transforms.is_identity:
+            return None
+        return self._pure_image_transforms
+
     def add_transform(
         self,
         transform: DatasetTransform | None,
+        *,
+        copy_transform: bool = False,
     ) -> None:
         """Append a transform, using the same interface as OCRDataset."""
 
+        self._validate_transform(transform)
+        if copy_transform:
+            transform = deepcopy(transform)
         if isinstance(transform, OCRTransform):
             self._mixed_transforms.add_transform(transform)
         elif transform is not None:
@@ -75,22 +87,15 @@ class LayoutGenerator:
     def set_transform(
         self,
         *transforms: DatasetTransform | None,
+        copy_transforms: bool = False,
     ) -> None:
         """Replace all transforms, using the same interface as OCRDataset."""
 
         for transform in transforms:
-            if transform is not None and not isinstance(
-                transform,
-                (
-                    LineTransform,
-                    ParagraphTransform,
-                    PageTransform,
-                    StrokeTransform,
-                    BackgroundTransform,
-                    GlobalImageTransform,
-                ),
-            ):
-                raise ValueError(f"Unsupported transform type {type(transform)}")
+            self._validate_transform(transform)
+
+        if copy_transforms:
+            transforms = deepcopy(transforms)
 
         self._mixed_transforms = OCRTransformPack(
             avoid_intersections=self._mixed_transforms.avoid_intersections,
@@ -100,6 +105,25 @@ class LayoutGenerator:
 
         for transform in transforms:
             self.add_transform(transform)
+
+    @staticmethod
+    def _validate_transform(transform: DatasetTransform | None) -> None:
+        if isinstance(transform, GlobalImageTransform):
+            raise ValueError(
+                "Global image transforms require a composed image. "
+                "Use dataset.set_transform() for these transforms."
+            )
+        if transform is not None and not isinstance(
+            transform,
+            (
+                LineTransform,
+                ParagraphTransform,
+                PageTransform,
+                StrokeTransform,
+                BackgroundTransform,
+            ),
+        ):
+            raise ValueError(f"Unsupported transform type {type(transform)}")
 
     def apply(self, ocr_page: OCRPage) -> OCRPage:
         """Return a new page made from the transform pack's crops and polygons."""
@@ -119,6 +143,7 @@ class LayoutGenerator:
         lines = [line for paragraph in lines_by_paragraph for line in paragraph]
         if len(crops) != len(lines) or len(polygons) != len(lines):
             raise ValueError("Layout transforms must preserve the number of OCR lines.")
+        crops = self._pure_image_transforms.transform_strokes(crops)
 
         min_x, min_y, max_x, max_y = get_union_rect(polygons)
         polygons = [
@@ -135,6 +160,9 @@ class LayoutGenerator:
             new_annotation.background,
             (width, height),
             interpolation=cv2.INTER_CUBIC,
+        )
+        new_annotation.background = self._pure_image_transforms.transform_background(
+            new_annotation.background
         )
         self._refresh_geometric_info(new_annotation)
         return new_annotation

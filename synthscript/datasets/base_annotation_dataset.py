@@ -1,5 +1,6 @@
 from abc import ABC, abstractmethod
 from collections.abc import Collection, Sequence
+from copy import deepcopy
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, TypeVar
 
@@ -39,8 +40,29 @@ else:
                 raise NotImplementedError
 
 
-orders_type = Collection[int | Literal["paragraph", "page"]]
+Order = int | Literal["paragraph", "page"]
+orders_type = Collection[Order]
 RNGInput = np.random.Generator | int | None
+
+
+def normalize_orders(orders: orders_type) -> list[Order]:
+    """Validate orders and remove duplicates, retaining their first occurrence."""
+    if orders is None:
+        raise ValueError("New orders cannot be None.")
+    normalized: list[Order] = []
+    for order in orders:
+        if not (
+            (isinstance(order, int) and not isinstance(order, bool) and order > 0)
+            or (isinstance(order, str) and order in ("paragraph", "page"))
+        ):
+            raise ValueError(
+                f"Invalid order {order!r}. Only ints > 0, 'paragraph' and 'page' "
+                "are acceptable orders."
+            )
+        if order not in normalized:
+            normalized.append(order)
+    return normalized
+
 
 T = TypeVar("T", bound="BaseAnnotationDataset")
 
@@ -80,6 +102,7 @@ class BaseAnnotationDataset(Dataset, ABC):
     @rng.setter
     def rng(self, value: RNGInput) -> None:
         self._rng = self._validate_rng(value)
+        self._worker_rng_key: tuple[int, int] | None = None
 
         if isinstance(getattr(self, "_mixed_transforms", None), OCRTransformPack):
             self._mixed_transforms.rng = self._rng
@@ -87,6 +110,20 @@ class BaseAnnotationDataset(Dataset, ABC):
             getattr(self, "_pure_image_transforms", None), ImageTransformPack
         ):
             self._pure_image_transforms.rng = self._rng
+
+    def _ensure_worker_rng(self) -> None:
+        try:
+            from torch.utils.data import get_worker_info
+        except ImportError:
+            return
+        worker = get_worker_info()
+        if worker is None:
+            return
+        key = (worker.id, worker.seed)
+        if getattr(self, "_worker_rng_key", None) == key:
+            return
+        self.rng = np.random.default_rng(worker.seed)
+        self._worker_rng_key = key
 
     @property
     def pages(self) -> list[str]:
@@ -152,21 +189,7 @@ class BaseAnnotationDataset(Dataset, ABC):
         self,
         new_orders: Collection[int | Literal["paragraph", "page"]],
     ):
-        if new_orders is None:
-            raise ValueError("New orders cannot be None.")
-        for order in new_orders:
-            if (
-                isinstance(order, float)
-                or (
-                    isinstance(order, str)
-                    and ((order != "page") and (order != "paragraph"))
-                )
-                or (isinstance(order, int) and (order < 1))
-            ):
-                raise ValueError(
-                    f"Value '{order}' found inside value for orders. "
-                    "Only ints > 0, 'paragraph' and 'page' are acceptable orders."
-                )
+        new_orders = normalize_orders(new_orders)
 
         pseudo_old_orders: set[int | Literal["paragraph", "page"]] = (
             set() if self._orders is None else set(self._orders)
@@ -296,6 +319,8 @@ class BaseAnnotationDataset(Dataset, ABC):
                 f"Index {index} out of bounds for dataset of size {self._size}"
             )
 
+        self._ensure_worker_rng()
+
         page_idx = int(
             np.searchsorted(
                 self._page_prefix_sums,
@@ -352,10 +377,9 @@ class BaseAnnotationDataset(Dataset, ABC):
 
                     selected_line_ids = line_ids[start_line : start_line + order]
 
-                    identifier = (
-                        f"pg{page_idx}par{par_idx}L{start_line}"
-                        f"{start_line + order - 1}" * (order > 1)
-                    )
+                    identifier = f"pg{page_idx}par{par_idx}L{start_line}"
+                    if order > 1:
+                        identifier += f"-{start_line + order - 1}"
                     break
 
                 curr -= n_windows
@@ -372,10 +396,7 @@ class BaseAnnotationDataset(Dataset, ABC):
 
     @property
     def mixed_transforms(self) -> OCRTransformPack | None:
-        if (
-            self._mixed_transforms is None
-            or self._mixed_transforms.is_identity
-        ):
+        if self._mixed_transforms is None or self._mixed_transforms.is_identity:
             return None
         else:
             return self._mixed_transforms
@@ -392,7 +413,12 @@ class BaseAnnotationDataset(Dataset, ABC):
     def add_transform(
         self,
         transform: DatasetTransform | None,
+        *,
+        copy_transform: bool = False,
     ) -> None:
+        """Append a transform; copy it to isolate its mutable parameters and RNG."""
+        if copy_transform:
+            transform = deepcopy(transform)
         if isinstance(transform, ImageTransform):
             self._pure_image_transforms.add_transform(transform)
         elif transform is not None:
@@ -401,8 +427,9 @@ class BaseAnnotationDataset(Dataset, ABC):
     def set_transform(
         self,
         *transforms: DatasetTransform | None,
+        copy_transforms: bool = False,
     ) -> None:
-
+        """Replace sample transforms, optionally taking independent copies."""
         for transform in transforms:
             if transform is not None and not isinstance(
                 transform,
@@ -417,6 +444,8 @@ class BaseAnnotationDataset(Dataset, ABC):
             ):
                 raise ValueError(f"Unsupported transform type {type(transform)}")
         transform: DatasetTransform | None
+        if copy_transforms:
+            transforms = deepcopy(transforms)
         self._mixed_transforms = OCRTransformPack(
             avoid_intersections=self.cluster_params.avoid_intersections,
             rng=self.rng,
@@ -432,6 +461,7 @@ class BaseAnnotationDataset(Dataset, ABC):
         ann: OCRPage,
         orders: Collection[int | Literal["paragraph", "page"]],
     ):
+        orders = normalize_orders(orders)
         use_paragraphs = "paragraph" in orders
         use_full_pages = "page" in orders
 

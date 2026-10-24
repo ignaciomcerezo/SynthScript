@@ -14,7 +14,9 @@ class SegmentationDatasetTrainer(SegmentationTrainer):
     `SegmentationDataset` instances instead of a YOLO-format images/labels folder
     described by a data.yaml.
     A YOLOSegmentationFormatter is assigned when dataset.formatter is None; an
-    explicitly assigned formatter is preserved.
+    explicitly assigned formatter is preserved. For the built-in formatter,
+    choose return_bounding_boxes=False for polygon masks, or explicitly True
+    for rotated-rectangle masks, on both datasets before training.
 
     Example usage:
         trainer = SegmentationDatasetTrainer(overrides=dict(
@@ -27,6 +29,8 @@ class SegmentationDatasetTrainer(SegmentationTrainer):
             fliplr=0.0, flipud=0.0,
             mosaic=0.0, mixup=0.0, copy_paste=0.0,
         ))
+        train.return_bounding_boxes = False  # preserve annotated polygons
+        test.return_bounding_boxes = False
         trainer.train_seg_dataset = train # SegmentationDataset
         trainer.val_seg_dataset = test # SegmentationDataset
         trainer.train()
@@ -56,6 +60,12 @@ class SegmentationDatasetTrainer(SegmentationTrainer):
                 f"trainer.{mode}_seg_dataset is not set -- assign your "
                 "SegmentationDataset instances before calling .train()."
             )
+        if seg_ds.formatter is None or isinstance(
+            seg_ds.formatter, YOLOSegmentationFormatter
+        ):
+            # the default segmentation target is not acceptable when
+            # a formatter is used.
+            seg_ds.validate_segmentation_targets()
         if seg_ds.formatter is None:
             seg_ds.formatter = YOLOSegmentationFormatter(
                 imgsz=self.args.imgsz,

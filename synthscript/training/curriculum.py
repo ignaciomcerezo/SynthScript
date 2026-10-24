@@ -1,12 +1,13 @@
 from collections.abc import Sequence
-from typing import Any, Literal, cast
+from typing import Any, cast
 
 from synthscript.datasets.base_annotation_dataset import (
     BaseAnnotationDataset,
+    Order,
+    normalize_orders,
 )
 from synthscript.transforms.transforms import DatasetTransform
 
-Order = int | Literal["page", "paragraph"]
 Phase = Sequence[Order]
 Transforms = Sequence[DatasetTransform | None]
 
@@ -17,12 +18,14 @@ class Curriculum:
         phases: Sequence[Phase],
         epochs_per_phase: Sequence[int] | None = None,
         transforms_per_phase: Transforms | Sequence[Transforms] | None = None,
+        *,
+        copy_transforms: bool = False,
     ) -> None:
         if not self._validate_phases(phases):
             raise ValueError(
                 "Only ints > 0, 'page' and 'paragraph' are valid orders in each phase."
             )
-        self._order_phases = tuple(tuple(phase) for phase in phases)
+        self._order_phases = tuple(tuple(normalize_orders(phase)) for phase in phases)
         self._epochs = (
             tuple(epochs_per_phase)
             if epochs_per_phase is not None
@@ -32,6 +35,7 @@ class Curriculum:
             transforms_per_phase,
             len(self._order_phases),
         )
+        self._copy_transforms = copy_transforms
         if len(self._epochs) != len(self._order_phases):
             raise ValueError("Epochs and phases must coincide in length.")
         if any(
@@ -85,18 +89,29 @@ class Curriculum:
     def _validate_phases(
         phases: Sequence[Phase],
     ) -> bool:
-        for phase in phases:
-            for order in phase:
-                if not (
-                    (
-                        isinstance(order, int)
-                        and not isinstance(order, bool)
-                        and order > 0
-                    )
-                    or order in ("page", "paragraph")
-                ):
-                    return False
+        try:
+            for phase in phases:
+                normalize_orders(phase)
+        except (TypeError, ValueError):
+            return False
         return True
+
+    def apply_current(self, dataset: BaseAnnotationDataset) -> None:
+        """Configure the current phase without consuming an epoch.
+
+        Call this before constructing the first training loader. Construct the
+        curriculum with ``copy_transforms=True`` to isolate phase transforms
+        and their parameter RNGs across datasets; the default retains identity.
+        After changing phases, refresh any existing loader with
+        ``refresh_dataloader()`` before iterating again.
+        """
+        if self.is_complete():
+            raise RuntimeError("A completed curriculum has no current phase.")
+        dataset.orders = self._order_phases[self._current_phase_index]
+        dataset.set_transform(
+            *self._transforms_per_phase[self._current_phase_index],
+            copy_transforms=self._copy_transforms,
+        )
 
     def advance_epoch(self, dataset: BaseAnnotationDataset) -> None:
         """Mark the current epoch complete and configure the next phase, if any."""
@@ -110,9 +125,7 @@ class Curriculum:
                 return
             self._remaining_phase_epochs = self._epochs[self._current_phase_index]
 
-        dataset.orders = self._order_phases[self._current_phase_index]
-        transforms = self._transforms_per_phase[self._current_phase_index]
-        dataset.set_transform(*transforms)
+        self.apply_current(dataset)
 
     def advance_phase(self, dataset: BaseAnnotationDataset) -> None:
         """Mark the current phase (not epoch) complete and configure the next."""
@@ -125,9 +138,7 @@ class Curriculum:
             return
         self._remaining_phase_epochs = self._epochs[self._current_phase_index]
 
-        dataset.orders = self._order_phases[self._current_phase_index]
-        transforms = self._transforms_per_phase[self._current_phase_index]
-        dataset.set_transform(*transforms)
+        self.apply_current(dataset)
 
     @property
     def current_phase(self) -> list[Order]:

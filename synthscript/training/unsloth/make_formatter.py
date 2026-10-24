@@ -1,10 +1,20 @@
-from typing import Literal
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any
 
 from PIL import Image
 
 
-def prepare_unsloth_formatter(instruction_text: str):
-    def formatter(sample: dict[Literal["image", "text"], Image.Image | str]):
+@dataclass
+class UnslothFormatter:
+    """Formatter, pickable (so ti can be used for dataset workers)."""
+
+    instruction_text: str
+
+    def __call__(self, sample: Mapping[str, Any]) -> dict[str, Any]:
+        image = sample["image"]
+        if not isinstance(image, Image.Image):
+            image = Image.fromarray(image)
         return {
             "messages": [
                 {
@@ -12,13 +22,11 @@ def prepare_unsloth_formatter(instruction_text: str):
                     "content": [
                         {
                             "type": "text",
-                            "text": instruction_text,
+                            "text": self.instruction_text,
                         },
                         {
                             "type": "image",
-                            "image": Image.fromarray(
-                                sample["image"]  # ty: ignore[invalid-argument-type]
-                            ),
+                            "image": image,
                         },
                     ],
                 },
@@ -29,4 +37,7 @@ def prepare_unsloth_formatter(instruction_text: str):
             ]
         }
 
-    return formatter
+
+def prepare_unsloth_formatter(instruction_text: str) -> UnslothFormatter:
+    """Return the existing message format as a worker-safe callable."""
+    return UnslothFormatter(instruction_text)

@@ -26,6 +26,10 @@ class SegmentationDataset(BaseAnnotationDataset):
     all possible contiguous clusters of lines of length one of the orders provided),
     transforms it using the transform given (via .set_transform()) and returns the crop
     and line polygons.
+
+    The historical direct-dataset default returns rotated rectangles. The YOLO
+    segmentation trainer requires an explicit return_bounding_boxes choice to
+    distinguish polygon masks (False) from intentional rectangle masks (True).
     """
 
     def __init__(
@@ -33,7 +37,7 @@ class SegmentationDataset(BaseAnnotationDataset):
         annotations: Sequence[OCRPage],
         *,
         rng: RNGInput = None,
-        return_bounding_boxes: bool = True,
+        return_bounding_boxes: bool | None = None,
         cluster_transform_params: ClusterParams | None = None,
     ):
         self._annotated_pages = annotations
@@ -44,7 +48,10 @@ class SegmentationDataset(BaseAnnotationDataset):
         self._mixed_transforms: OCRTransformPack = OCRTransformPack(rng=self.rng)
         self._pure_image_transforms = ImageTransformPack(rng=self.rng)
         self._recalculate_size_and_sampling_params()
-        self.return_bounding_boxes = return_bounding_boxes
+        self._return_bounding_boxes = True
+        self._explicit_targets = False
+        if return_bounding_boxes is not None:
+            self.return_bounding_boxes = return_bounding_boxes
         self._formatter: _formatter_type | None = None
 
         self._cluster_params = (
@@ -83,6 +90,26 @@ class SegmentationDataset(BaseAnnotationDataset):
             return image, polygons
         else:
             return image, [polygon.minimum_rotated_rectangle for polygon in polygons]
+
+    @property
+    def return_bounding_boxes(self) -> bool:
+        return self._return_bounding_boxes
+
+    @return_bounding_boxes.setter
+    def return_bounding_boxes(self, value: bool) -> None:
+        if not isinstance(value, bool):
+            raise ValueError("return_bounding_boxes must be a bool.")
+        self._return_bounding_boxes = value
+        self._explicit_targets = True
+
+    def validate_segmentation_targets(self) -> None:
+        """Require an intentional choice between polygon and rectangle masks."""
+        if not self._explicit_targets:
+            raise ValueError(
+                "Choose segmentation targets explicitly: set "
+                "return_bounding_boxes=False for polygon masks, or True "
+                "to intentionally train on rotated-rectangle masks."
+            )
 
     @property
     def formatter(self) -> _formatter_type | None:

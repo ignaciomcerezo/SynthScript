@@ -107,6 +107,52 @@ line sequences; `"paragraph"` and `"page"` select those larger units. Sample
 transforms can be added with `add_transform()` or replaced with
 `set_transform()`.
 
+## Curriculum initialization and worker refreshing
+
+Apply the current curriculum phase before constructing a loader. Advance only
+after consuming an epoch. Set `copy_transforms=True` on the curriculum to take
+independent copies of its phase transforms for each dataset.
+
+```python
+import torch
+from torch.utils.data import DataLoader
+
+from synthscript.training.curriculum import Curriculum
+from synthscript.training.data_loading import refresh_dataloader
+
+if __name__ == "__main__":
+    train = OCRDataset(pages, rng=420)
+    curriculum = Curriculum([[1], [1, 2], ["paragraph", "page"]], copy_transforms=True)
+    curriculum.apply_current(train)
+    loader = DataLoader(
+        train,
+        batch_size=None,
+        num_workers=2,
+        persistent_workers=True,
+        generator=torch.Generator().manual_seed(420),
+    )
+    while not curriculum.is_complete():
+        # start of training step
+        for sample in loader:
+            image, text = sample["image"], sample["text"]
+        # end of training step
+        curriculum.advance_epoch(train)
+        loader = refresh_dataloader(loader)
+```
+The loader's generator must be seeded for reproducible worker runs.
+
+`refresh_dataloader()` kills persistent workers and recreates the loader
+and sampler using the updated dataset. The old loader must be replaced with its
+return value after changing epochs, any change to orders, transforms, or layouts.
+
+For YOLO segmentation, explicitly set `return_bounding_boxes=False` on both train
+and validation datasets to train polygon masks, or `True` for intentional rotated
+rectangle masks.
+The `prepare_unsloth_formatter()` factory returns a pickleable callable for 
+spawned workers, with the same vision-chat message format.
+
+## LaTeX rendering
+
 `LatexRenderer` is another way to construct an `OCRPage`:
 
 ```python

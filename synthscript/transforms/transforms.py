@@ -150,8 +150,11 @@ class ParagraphTransform(OCRTransform):
         raise NotImplementedError
 
     @staticmethod
-    def from_linewise(transform: LineTransform, *, probability: float = 1):
-        return ParagraphFromLineTransform(transform, probability=transform.probability)
+    def from_linewise(transform: LineTransform, *, probability: float | None = None):
+        return ParagraphFromLineTransform(
+            transform,
+            probability=transform.probability if probability is None else probability,
+        )
 
     def in_place(
         self,

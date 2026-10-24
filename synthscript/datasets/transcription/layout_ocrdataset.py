@@ -9,6 +9,7 @@ from synthscript.datasets.base_annotation_dataset import (
 from synthscript.datasets.helpers.layout_generator import LayoutGenerator
 from synthscript.datasets.transcription.ocrdataset import OCRDataset
 from synthscript.ocr_units import OCRPage
+from synthscript.transforms.image_transform_pack import ImageTransformPack
 from synthscript.transforms.ocr_transform_pack import OCRTransformPack
 from synthscript.transforms.transforms import DatasetTransform
 
@@ -63,21 +64,36 @@ class LayoutOCRDataset(OCRDataset):
         """Transforms used to generate complete pages on the next refresh."""
         return self._layout_generator.transforms
 
-    def add_transform(self, transform: DatasetTransform | None) -> None:
+    @property
+    def layout_image_transforms(self) -> ImageTransformPack | None:
+        """Stroke/background transforms applied on the next layout refresh."""
+        return self._layout_generator.image_transforms
+
+    def add_transform(
+        self, transform: DatasetTransform | None, *, copy_transform: bool = False
+    ) -> None:
         """Append a transform applied when a sample is requested."""
-        super().add_transform(transform)
+        super().add_transform(transform, copy_transform=copy_transform)
 
-    def set_transform(self, *transforms: DatasetTransform | None) -> None:
+    def set_transform(
+        self, *transforms: DatasetTransform | None, copy_transforms: bool = False
+    ) -> None:
         """Replace transforms applied when samples are requested."""
-        super().set_transform(*transforms)
+        super().set_transform(*transforms, copy_transforms=copy_transforms)
 
-    def add_layout_transform(self, transform: DatasetTransform | None) -> None:
+    def add_layout_transform(
+        self, transform: DatasetTransform | None, *, copy_transform: bool = False
+    ) -> None:
         """Append a whole-page transform for the next layout refresh."""
-        self._layout_generator.add_transform(transform)
+        self._layout_generator.add_transform(transform, copy_transform=copy_transform)
 
-    def set_layout_transform(self, *transforms: DatasetTransform | None) -> None:
+    def set_layout_transform(
+        self, *transforms: DatasetTransform | None, copy_transforms: bool = False
+    ) -> None:
         """Replace whole-page transforms for the next layout refresh."""
-        self._layout_generator.set_transform(*transforms)
+        self._layout_generator.set_transform(
+            *transforms, copy_transforms=copy_transforms
+        )
 
     @property
     def layout_generator(self) -> LayoutGenerator:
