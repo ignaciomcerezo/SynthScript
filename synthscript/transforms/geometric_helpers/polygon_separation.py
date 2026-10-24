@@ -98,26 +98,28 @@ def separate_polygons(
     )
     bounds = np.array([polygon.bounds for polygon in polygons], dtype=float)
 
-    pairs = [
-        (i, j, _SatPair.from_coords(coords[i], coords[j]))
-        for i in range(n)
-        for j in range(i + 1, n)
-    ]
+    first, second = np.triu_indices(n, k=1)
+    sat_pairs: dict[int, _SatPair] = {}
 
     for _ in range(max_iterations):
         moves = np.zeros((n, 2), dtype=float)
         any_adjustment = False
 
-        for i, j, sat_pair in pairs:
-            bounds_i = bounds[i]
-            bounds_j = bounds[j]
-            if (
-                bounds_i[0] - delta > bounds_j[2]
-                or bounds_i[2] + delta < bounds_j[0]
-                or bounds_i[1] - delta > bounds_j[3]
-                or bounds_i[3] + delta < bounds_j[1]
-            ):
-                continue
+        # Filter all pairs in NumPy, retaining the original processing order.
+        far_apart = (
+            (bounds[first, 0] - delta > bounds[second, 2])
+            | (bounds[first, 2] + delta < bounds[second, 0])
+            | (bounds[first, 1] - delta > bounds[second, 3])
+            | (bounds[first, 3] + delta < bounds[second, 1])
+        )
+        for pair_index in np.flatnonzero(~far_apart):
+            i, j = int(first[pair_index]), int(second[pair_index])
+            sat_pair = sat_pairs.get(int(pair_index))
+            if sat_pair is None:
+                # Distant pairs may become candidates after movement; build their
+                # translation-invariant SAT cache only when they are needed.
+                sat_pair = _SatPair.from_coords(coords[i], coords[j])
+                sat_pairs[int(pair_index)] = sat_pair
 
             mtv = sat_pair.minimum_translation_vector(shifts[i], shifts[j])
             if mtv is None:

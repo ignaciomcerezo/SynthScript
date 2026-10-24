@@ -33,15 +33,17 @@ class IlluminationChange(GlobalImageTransform):
         ).astype(np.float32)
         illumination = cv2.resize(
             low_frequency_noise, (width, height), interpolation=cv2.INTER_CUBIC
-        )
-        illumination = 1.0 + intensity * illumination
+        ).astype(np.float32, copy=False)
+        illumination *= intensity
+        illumination += 1.0
 
         if image.ndim > 2:
             illumination = illumination[..., None]
-        transformed = image.astype(np.float32) * illumination
+        transformed = image.astype(np.float32)
+        transformed *= illumination
 
         if np.issubdtype(image.dtype, np.integer):
             limits = np.iinfo(image.dtype)
             np.clip(transformed, limits.min, limits.max, out=transformed)
 
-        return transformed.astype(image.dtype)
+        return transformed.astype(image.dtype, copy=False)

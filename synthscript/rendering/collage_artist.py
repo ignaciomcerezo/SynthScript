@@ -123,7 +123,24 @@ class CollageArtist:
         line_ids: Sequence[str],
         page: OCRPage,
     ) -> tuple[np.ndarray, list[Polygon]]:
+        return self._raw_compose(
+            self._select_lines(line_ids, page), page.image_dimensions, page.background
+        )
 
+    def compose_image(self, line_ids: Sequence[str], page: OCRPage) -> np.ndarray:
+        """Compose an OCR image without refitting polygons that will be discarded."""
+        if type(self) is not CollageArtist:
+            # Preserve custom rendering implemented by existing subclasses.
+            return self.compose(line_ids, page)[0]
+        return self._raw_compose(
+            self._select_lines(line_ids, page),
+            page.image_dimensions,
+            page.background,
+            return_polygons=False,
+        )[0]
+
+    @staticmethod
+    def _select_lines(line_ids: Sequence[str], page: OCRPage) -> set[OCRLine]:
         if line_ids == "all":
             line_ids = set(page.lines.keys())
 
@@ -135,38 +152,40 @@ class CollageArtist:
         if len(line_ids) != len(set(line_ids)):
             raise ValueError("Duplicate line_ids passed to synthetic_manuscript.")
 
-        lines = {page.lines[line_id] for line_id in line_ids}
-
-        return self._raw_compose(
-            lines,
-            page.image_dimensions,
-            page.background,
-        )
+        return {page.lines[line_id] for line_id in line_ids}
 
     def _raw_compose(
         self,
         lines: set[OCRLine],
         image_dimensions: tuple[int, int],
         background: np.ndarray,
+        *,
+        return_polygons: bool = True,
     ) -> tuple[np.ndarray, list[Polygon]]:
 
         if self.img_poly_transform is not None:
-            line_groups = self._group_sorted_by_paragraph(
-                sorted(
-                    lines,
-                    key=lambda line: int(
-                        line.sindex  # ty: ignore[invalid-argument-type]
-                    ),
-                )
+            ordered_lines = sorted(
+                lines,
+                key=lambda line: int(
+                    line.sindex  # ty: ignore[invalid-argument-type]
+                ),
             )
-            paragraph_equivalent_pairs = [
-                (
-                    [line.crop for line in line_group],
-                    [line.polygon for line in line_group],
-                )
-                for line_group in line_groups
-            ]
-            crops, polygons = self.img_poly_transform(paragraph_equivalent_pairs)
+            if (
+                type(self.img_poly_transform) is OCRTransformPack
+                and self.img_poly_transform.is_empty
+            ):
+                crops = [line.crop for line in ordered_lines]
+                polygons = [line.polygon for line in ordered_lines]
+            else:
+                line_groups = self._group_sorted_by_paragraph(ordered_lines)
+                paragraph_equivalent_pairs = [
+                    (
+                        [line.crop for line in line_group],
+                        [line.polygon for line in line_group],
+                    )
+                    for line_group in line_groups
+                ]
+                crops, polygons = self.img_poly_transform(paragraph_equivalent_pairs)
         else:
             polygons = [line.polygon for line in lines]
             crops = [line.crop for line in lines]
@@ -221,30 +240,14 @@ class CollageArtist:
                 continue
 
             stroke_crop = stroke_img[src_y0:src_y1, src_x0:src_x1]
-            if stroke_crop.ndim == 2:
-                stroke_bgra = cv2.cvtColor(stroke_crop, cv2.COLOR_GRAY2BGRA)
-            elif stroke_crop.ndim == 3 and stroke_crop.shape[2] == 4:
-                stroke_bgra = stroke_crop
-            else:
-                raise ValueError(
-                    "Transformed stroke crops must be grayscale or BGRA; "
-                    f"got {stroke_crop.shape}."
-                )
-
-            stroke_value = stroke_bgra[..., 0].astype(np.float32)
-            alpha = stroke_bgra[..., 3].astype(np.float32) / 255.0
-            masked_stroke = stroke_value * alpha
-
-            # Perform the blend strictly on the slice
-            roi = canvas[dst_y0:dst_y1, dst_x0:dst_x1].astype(np.float32)
-            blended_roi = np.clip(roi - masked_stroke, 0, 255)
-
-            canvas[dst_y0:dst_y1, dst_x0:dst_x1] = blended_roi.astype(np.uint8)
+            self._subtract_stroke(canvas[dst_y0:dst_y1, dst_x0:dst_x1], stroke_crop)
 
         if self.pure_image_transform is not None:
             canvas = self.pure_image_transform.transform_global_image(canvas)
 
-        if self.refit_polygons:
+        if self.refit_polygons and (
+            return_polygons or self.overlay_mbr or self.overlay_polygons
+        ):
             # displace the polygons to the new dimensions of the image
             polygons = [translate(polygon, -x0, -y0) for polygon in polygons]
 
@@ -260,7 +263,35 @@ class CollageArtist:
                 overlay_mbr=self.overlay_mbr,
             )
 
-        return canvas, polygons
+        return canvas, polygons if return_polygons else []
+
+    @staticmethod
+    def _subtract_stroke(canvas: np.ndarray, stroke: np.ndarray) -> None:
+        """Subtract visible ink in place with the existing saturation/alpha rules."""
+        if stroke.ndim == 2:
+            if stroke.dtype == np.uint8 and canvas.dtype == np.uint8:
+                cv2.subtract(canvas, stroke, dst=canvas)
+                return
+            stroke = cv2.cvtColor(stroke, cv2.COLOR_GRAY2BGRA)
+        elif stroke.ndim != 3 or stroke.shape[2] != 4:
+            raise ValueError(
+                "Transformed stroke crops must be grayscale or BGRA; "
+                f"got {stroke.shape}."
+            )
+        if stroke.dtype == np.uint8 and canvas.dtype == np.uint8:
+            alpha = stroke[..., 3]
+            if not np.any((alpha != 0) & (alpha != 255)):
+                cv2.subtract(canvas, stroke[..., 0], dst=canvas, mask=alpha)
+                return
+        # Retain float32 rounding for partial alpha, using fewer temporary arrays.
+        ink = stroke[..., 0].astype(np.float32)
+        alpha = stroke[..., 3].astype(np.float32)
+        alpha /= 255.0
+        ink *= alpha
+        values = canvas.astype(np.float32)
+        values -= ink
+        np.clip(values, 0, 255, out=values)
+        canvas[:] = values.astype(np.uint8)
 
     @staticmethod
     def _line_overlay(

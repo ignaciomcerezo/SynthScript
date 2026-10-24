@@ -32,12 +32,15 @@ class PageGrain(BackgroundTransform):
             raise ValueError("PageGrain requires an integer or floating-point image.")
 
         grain = self.rng.normal(0.0, intensity * (high - low), image.shape[:2])
-        if image.ndim > 2:
-            grain = grain[..., None]
-
-        transformed = image.astype(np.float64) + grain
+        if image.ndim == 2:
+            # Keep the same float64 draws and arithmetic, reusing their buffer.
+            transformed = grain
+            np.add(image, grain, out=transformed)
+        else:
+            transformed = np.empty(image.shape, dtype=np.float64)
+            np.add(image, grain[..., None], out=transformed)
         np.clip(transformed, low, high, out=transformed)
-        result = transformed.astype(image.dtype)
+        result = transformed.astype(image.dtype, copy=False)
         if image.ndim == 3 and image.shape[2] == 4:
             result[..., 3] = image[..., 3]
         return result

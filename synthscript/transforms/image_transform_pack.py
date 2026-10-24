@@ -52,6 +52,8 @@ class ImageTransformPack:
             raise ValueError(f"Unsupported image transform type {type(transform)}.")
 
     def transform_strokes(self, strokes: list[np.ndarray]) -> list[np.ndarray]:
+        if not self._stroke:
+            return strokes
         for index, stroke in enumerate(strokes):
             for transform in self._stroke:
                 if transform.should_apply():

@@ -127,9 +127,14 @@ class LayoutGenerator:
 
     def apply(self, ocr_page: OCRPage) -> OCRPage:
         """Return a new page made from the transform pack's crops and polygons."""
-        new_annotation = deepcopy(ocr_page)
-        if not new_annotation.lines:
-            return new_annotation
+        if not ocr_page.lines:
+            return deepcopy(ocr_page)
+
+        memo = {id(ocr_page.background): ocr_page.background}
+        memo.update(
+            (id(line.polygon), line.polygon) for line in ocr_page.lines.values()
+        )
+        new_annotation = deepcopy(ocr_page, memo)
 
         lines_by_paragraph = [
             list(paragraph.lines) for paragraph in new_annotation.paragraphs

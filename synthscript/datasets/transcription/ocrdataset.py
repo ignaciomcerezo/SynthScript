@@ -101,7 +101,7 @@ class OCRDataset(BaseAnnotationDataset):
             self._gets_ann_ids_order_and_identifier(index)
         )
 
-        synthetic_img, _ = self.renderer.compose(selected_line_ids, page)
+        synthetic_img = self.renderer.compose_image(selected_line_ids, page)
         synthetic_transcription = page.synthetic_transcription(selected_line_ids)
         sindex = page.synthetic_starting_index(selected_line_ids)
 

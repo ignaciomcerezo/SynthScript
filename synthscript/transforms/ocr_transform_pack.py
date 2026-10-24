@@ -1,6 +1,3 @@
-import functools
-import operator
-
 import numpy as np
 from shapely.geometry import Polygon
 
@@ -51,6 +48,11 @@ class OCRTransformPack:
         return all(transform.probability == 0 for transform in self._all_transforms())
 
     @property
+    def is_empty(self) -> bool:
+        """Whether no transforms are configured (unlike probability-zero ones)."""
+        return not (self._line or self._paragraph or self._page)
+
+    @property
     def may_cause_intersections(self) -> bool:
         return any(
             transform.probability > 0 and transform.may_cause_intersections
@@ -81,6 +83,7 @@ class OCRTransformPack:
         crops and polygons.
         """
 
+        needs_correction = False
         for i in range(len(paragraph_eq_list)):
             images, polygons = paragraph_eq_list[i]
 
@@ -91,6 +94,7 @@ class OCRTransformPack:
                 for transform in self._line:
                     if transform.should_apply():
                         cur_image, cur_polygon = transform(cur_image, cur_polygon)
+                        needs_correction |= transform.may_cause_intersections
                 images[j] = cur_image
                 polygons[j] = cur_polygon
 
@@ -100,6 +104,7 @@ class OCRTransformPack:
             for transform in self._paragraph:
                 if transform.should_apply():
                     current_paragraph = transform(current_paragraph)
+                    needs_correction |= transform.may_cause_intersections
 
             paragraph_eq_list[i] = current_paragraph
 
@@ -109,16 +114,13 @@ class OCRTransformPack:
                 paragraph_eq_list = list(
                     zip(*transform(paragraph_eq_list), strict=True)
                 )
+                needs_correction |= transform.may_cause_intersections
 
         polys_by_par = [
             tuple_images_polygons[1] for tuple_images_polygons in paragraph_eq_list
         ]
 
-        if (
-            self.avoid_intersections
-            and self.may_cause_intersections
-            and not self.is_identity
-        ):
+        if self.avoid_intersections and needs_correction:
             for (
                 i,
                 par_polys,
@@ -128,10 +130,7 @@ class OCRTransformPack:
             if len(polys_by_par) > 1:
                 polys_by_par = avoid_paragraph_intersections(polys_by_par)
 
-        polygons = functools.reduce(operator.iadd, polys_by_par, [])
-
-        crops: list[np.ndarray] = functools.reduce(
-            operator.iadd, (paragraph_eq[0] for paragraph_eq in paragraph_eq_list), []
-        )
+        polygons = [polygon for group in polys_by_par for polygon in group]
+        crops = [crop for images, _ in paragraph_eq_list for crop in images]
 
         return crops, polygons

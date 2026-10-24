@@ -1,7 +1,7 @@
 from collections.abc import Sequence
 
 import numpy as np
-from shapely import Polygon
+from shapely import Polygon, bounds
 
 
 def calculate_reading_angle(polygon: Polygon) -> float:
@@ -45,8 +45,9 @@ def get_union_rect(polys: Sequence[Polygon]) -> tuple[float, float, float, float
         raise ValueError(
             "Cannot extract a union rectangle from an empty sequence of polygons."
         )
-    x0 = min(p.bounds[0] for p in polys)
-    y0 = min(p.bounds[1] for p in polys)
-    xf = max(p.bounds[2] for p in polys)
-    yf = max(p.bounds[3] for p in polys)
-    return x0, y0, xf, yf
+    if len(polys) == 1:
+        return polys[0].bounds
+    rectangles = bounds(polys)
+    x0, y0 = rectangles[:, :2].min(axis=0)
+    xf, yf = rectangles[:, 2:].max(axis=0)
+    return float(x0), float(y0), float(xf), float(yf)

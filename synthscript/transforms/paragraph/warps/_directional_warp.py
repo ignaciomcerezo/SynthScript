@@ -178,10 +178,10 @@ class _DirectionalArchWarp(ParagraphTransform):
         new_width = max(1, int(np.ceil(new_box_x2 - new_box_x0)))
         new_height = max(1, int(np.ceil(new_box_y2 - new_box_y0)))
 
-        x_d, y_d = np.meshgrid(np.arange(new_width), np.arange(new_height))
-
-        x_global = new_box_x0 + x_d
-        y_global = new_box_y0 + y_d
+        # Broadcast coordinate axes instead of allocating four full-size grids.
+        # The float64 arithmetic and final float32 remap coordinates stay the same.
+        x_global = new_box_x0 + np.arange(new_width)[None, :]
+        y_global = new_box_y0 + np.arange(new_height)[:, None]
 
         u = x_global * domain_dir[0] + y_global * domain_dir[1]
         v = x_global * disp_dir[0] + y_global * disp_dir[1]

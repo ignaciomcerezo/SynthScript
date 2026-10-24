@@ -2,6 +2,7 @@ from typing import Literal
 
 import cv2
 import numpy as np
+from shapely import bounds
 from shapely.geometry import Polygon
 
 from synthscript.shared.geometry_processing import calculate_reading_angle
@@ -26,9 +27,9 @@ class ParagraphTilt(ParagraphTransform):
     ):
         self.relative = Parameter(strength)
         self.probability = probability
-        assert self.relative.is_bounded(
-            -1, 1
-        ), "The strength of the tilt must lie be between (-1, 1)."
+        assert self.relative.is_bounded(-1, 1), (
+            "The strength of the tilt must lie be between (-1, 1)."
+        )
         self._tilt_horizontal = tilt_axis == "horizontal"
         self.may_cause_intersections = True
 
@@ -51,12 +52,8 @@ class ParagraphTilt(ParagraphTransform):
         center = np.array([cx, cy], dtype=np.float64)
         points = cv2.boxPoints(rect).astype(np.float64)
 
-        centers = [
-            np.array(
-                [(p.bounds[0] + p.bounds[2]) / 2.0, (p.bounds[1] + p.bounds[3]) / 2.0]
-            )
-            for p in polygons
-        ]
+        rectangles = bounds(polygons)
+        centers = list((rectangles[:, :2] + rectangles[:, 2:]) / 2.0)
         total_area = sum(p.area for p in polygons)
         avg_rotation = (
             0.0

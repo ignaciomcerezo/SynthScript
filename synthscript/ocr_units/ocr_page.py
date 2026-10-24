@@ -5,6 +5,7 @@ from copy import deepcopy
 from typing import Literal
 
 import numpy as np
+from shapely import STRtree
 from shapely.geometry import Polygon
 
 from synthscript.ocr_units.ocr_line import OCRLine
@@ -273,12 +274,17 @@ class OCRPage:
         lines = list(self.lines.values())
 
         adj: dict[str, set[str]] = {line.id: set() for line in lines}
+        if len(lines) < 2:
+            self._graph = adj
+            return
 
-        for i, line_a in enumerate(lines):
-            for line_b in lines[i + 1 :]:
-                if line_a.polygon.intersects(line_b.polygon):
-                    adj[line_a.id].add(line_b.id)
-                    adj[line_b.id].add(line_a.id)
+        polygons = [line.polygon for line in lines]
+        first, second = STRtree(polygons).query(polygons, predicate="intersects")
+        unique = first < second
+        # Retain the original pair insertion order, including touching polygons.
+        for i, j in sorted(zip(first[unique], second[unique], strict=True)):
+            adj[lines[i].id].add(lines[j].id)
+            adj[lines[j].id].add(lines[i].id)
 
         self._graph = adj
 
@@ -360,9 +366,7 @@ class OCRPage:
 
     @property
     def full_transcription(self):
-        lines = sorted(
-            list(self.lines.values()), key=lambda line: line.sindex
-        )  # ty: ignore[no-matching-overload]
+        lines = sorted(list(self.lines.values()), key=lambda line: line.sindex)  # ty: ignore[no-matching-overload]
         return self.line_separator.join(line.text for line in lines)
 
     def __repr__(self):

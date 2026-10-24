@@ -204,6 +204,7 @@ class ParagraphFromLineTransform(ParagraphTransform):
     def __init__(self, transform: LineTransform, *, probability: float = 1):
         self._transform = transform
         self.probability = probability
+        self.may_cause_intersections = transform.may_cause_intersections
 
     def __call__(
         self,
