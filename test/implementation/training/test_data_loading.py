@@ -31,7 +31,9 @@ def _close_workers(loader):
 @pytest.mark.parametrize(
     "dataset_type", [OCRDataset, SegmentationDataset, LayoutOCRDataset]
 )
-def test_worker_reseeding_preserves_family_and_propagates(monkeypatch, dataset_type):
+def test_worker_reseeding_uses_default_generator_and_propagates(
+    monkeypatch, dataset_type
+):
     dataset = dataset_type(
         [make_two_line_page()], rng=np.random.Generator(np.random.Philox(123))
     )
@@ -42,8 +44,8 @@ def test_worker_reseeding_preserves_family_and_propagates(monkeypatch, dataset_t
     )
     dataset[0]
     rng = dataset.rng
-    assert isinstance(rng.bit_generator, np.random.Philox)
-    transform = dataset._pure_image_transforms._background[0]
+    assert type(rng.bit_generator) is type(np.random.default_rng(456).bit_generator)
+    transform = dataset.pure_image_transforms.stages["background"][0]
     assert transform.rng is rng
     assert transform.intensity.rng is rng
     assert transform.intensity._value.rng is rng

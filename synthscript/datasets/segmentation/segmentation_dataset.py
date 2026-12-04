@@ -1,5 +1,4 @@
 from collections.abc import Sequence
-from dataclasses import asdict, replace
 from typing import Any
 
 import numpy as np
@@ -12,8 +11,6 @@ from synthscript.datasets.base_annotation_dataset import (
 )
 from synthscript.datasets.segmentation.formatters import _formatter_type
 from synthscript.ocr_units import OCRPage
-from synthscript.transforms.image_transform_pack import ImageTransformPack
-from synthscript.transforms.ocr_transform_pack import OCRTransformPack
 
 
 class SegmentationDataset(BaseAnnotationDataset):
@@ -40,29 +37,14 @@ class SegmentationDataset(BaseAnnotationDataset):
         return_bounding_boxes: bool | None = None,
         cluster_transform_params: ClusterParams | None = None,
     ):
-        self._annotated_pages = annotations
-        self._orders: list[int] | None = None
-        self._use_paragraphs = False
-        self._use_full_pages = False
-        self.rng = rng
-        self._mixed_transforms: OCRTransformPack = OCRTransformPack(rng=self.rng)
-        self._pure_image_transforms = ImageTransformPack(rng=self.rng)
-        self._recalculate_size_and_sampling_params()
+        super().__init__(
+            annotations, rng=rng, cluster_transform_params=cluster_transform_params
+        )
         self._return_bounding_boxes = True
         self._explicit_targets = False
         if return_bounding_boxes is not None:
             self.return_bounding_boxes = return_bounding_boxes
         self._formatter: _formatter_type | None = None
-
-        self._cluster_params = (
-            replace(ClusterParams(), **asdict(cluster_transform_params))
-            if cluster_transform_params is not None
-            else ClusterParams()
-        )
-        self._mixed_transforms.avoid_intersections = (
-            self._cluster_params.avoid_intersections
-        )
-        self._sync_renderer()
 
     def __repr__(self):
         return (

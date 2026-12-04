@@ -1,5 +1,4 @@
 from collections.abc import Callable, Sequence
-from dataclasses import asdict, replace
 from typing import (
     Any,
     Literal,
@@ -11,8 +10,6 @@ from synthscript.datasets.base_annotation_dataset import (
     RNGInput,
 )
 from synthscript.ocr_units import OCRPage
-from synthscript.transforms.image_transform_pack import ImageTransformPack
-from synthscript.transforms.ocr_transform_pack import OCRTransformPack
 
 _OCRDataset_default_getitem_fields = Literal[
     "image",
@@ -50,25 +47,10 @@ class OCRDataset(BaseAnnotationDataset):
         rng: RNGInput = None,
         cluster_transform_params: ClusterParams | None = None,
     ):
-        self._annotated_pages = ocrpages
-        self._orders: list[int] | None = None
-        self._use_paragraphs = False
-        self._use_full_pages = False
-        self._recalculate_size_and_sampling_params()
+        super().__init__(
+            ocrpages, rng=rng, cluster_transform_params=cluster_transform_params
+        )
         self._formatter: _OCRDataset_formatter_signature | None = None
-
-        self._cluster_params = (
-            replace(ClusterParams(), **asdict(cluster_transform_params))
-            if cluster_transform_params is not None
-            else ClusterParams()
-        )
-        self.rng = rng
-        self._mixed_transforms: OCRTransformPack = OCRTransformPack(
-            avoid_intersections=self._cluster_params.avoid_intersections,
-            rng=self.rng,
-        )
-        self._pure_image_transforms = ImageTransformPack(rng=self.rng)
-        self._sync_renderer()
 
     def __repr__(self):
         return (

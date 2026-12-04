@@ -1,3 +1,6 @@
+from collections.abc import Mapping
+from types import MappingProxyType
+
 import numpy as np
 
 from synthscript.transforms import (
@@ -18,6 +21,22 @@ class ImageTransformPack:
         self._background: list[BackgroundTransform] = []
         self._global_image: list[GlobalImageTransform] = []
         self.rng = rng
+
+    @property
+    def stages(self) -> Mapping[str, tuple[ImageTransformType, ...]]:
+        """Read-only stage snapshot in execution order; transforms retain identity."""
+        return MappingProxyType(
+            {
+                "stroke": tuple(self._stroke),
+                "background": tuple(self._background),
+                "global_image": tuple(self._global_image),
+            }
+        )
+
+    @property
+    def transforms(self) -> tuple[ImageTransformType, ...]:
+        """Configured transforms in stage order, without exposing mutable lists."""
+        return tuple(transform for stage in self.stages.values() for transform in stage)
 
     @property
     def rng(self) -> np.random.Generator:

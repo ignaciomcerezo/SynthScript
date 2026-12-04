@@ -3,6 +3,8 @@ from typing import Any, Generic, Literal, TypeVar
 
 import numpy as np
 
+from synthscript.shared.configuration import configuration_representation
+
 Vector2D = np.ndarray[tuple[Literal[2], Any]]
 RNGInput = np.random.Generator | int | None
 
@@ -78,6 +80,14 @@ class Parameter(RandomizedParameter):
     def __repr__(self) -> str:
         return repr(self._value)
 
+    def get_config(self) -> dict[str, Any]:
+        if isinstance(self._value, Parameter):
+            return self._value.get_config()
+        return {
+            "type": "constant" if isinstance(self._value, (int, float)) else "custom",
+            "value": configuration_representation(self._value),
+        }
+
     @property
     def bounds(self) -> tuple[float, float]:
         return self._bounds
@@ -110,6 +120,9 @@ class NormalDistribution(Parameter):
     def __repr__(self):
         return f"<N({self._mean},{self._sigma})>"
 
+    def get_config(self) -> dict[str, Any]:
+        return {"type": "normal", "mean": self._mean, "sigma": self._sigma}
+
 
 class TrimmedNormalDistribution(Parameter):
     __slots__ = ("_mean", "_sigma")
@@ -135,6 +148,15 @@ class TrimmedNormalDistribution(Parameter):
     def __repr__(self):
         return f"<TrimN({self._mean},{self._sigma}; bounds={self.bounds})>"
 
+    def get_config(self) -> dict[str, Any]:
+        return {
+            "type": "clipped_normal",
+            "mean": self._mean,
+            "sigma": self._sigma,
+            "low": self._bounds[0],
+            "high": self._bounds[1],
+        }
+
 
 class UniformDistribution(Parameter):
     __slots__ = ("_max", "_min")
@@ -150,6 +172,9 @@ class UniformDistribution(Parameter):
 
     def __repr__(self):
         return f"<U({self._min},{self._max})>"
+
+    def get_config(self) -> dict[str, Any]:
+        return {"type": "uniform", "low": self._min, "high": self._max}
 
 
 T = TypeVar("T")
@@ -187,3 +212,10 @@ class DiscreteDistribution(RandomizedParameter, Generic[T]):
             f"<DiscreteUniform(values={self._values},"
             f" probabilities={self._probabilities})>"
         )
+
+    def get_config(self) -> dict[str, Any]:
+        return {
+            "type": "discrete",
+            "values": configuration_representation(self._values),
+            "probabilities": configuration_representation(self._probabilities),
+        }

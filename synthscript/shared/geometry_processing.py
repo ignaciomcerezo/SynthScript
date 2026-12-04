@@ -47,7 +47,10 @@ def get_union_rect(polys: Sequence[Polygon]) -> tuple[float, float, float, float
         )
     if len(polys) == 1:
         return polys[0].bounds
-    rectangles = bounds(polys)
+    return union_rect_from_bounds(bounds(polys))
+
+
+def union_rect_from_bounds(rectangles: np.ndarray) -> tuple[float, float, float, float]:
     x0, y0 = rectangles[:, :2].min(axis=0)
     xf, yf = rectangles[:, 2:].max(axis=0)
     return float(x0), float(y0), float(xf), float(yf)

@@ -1,14 +1,13 @@
-from typing import Literal
-
 from ultralytics.models.yolo.segment.train import (  # ty: ignore[unresolved-import]
     SegmentationTrainer,
 )
 
 from synthscript.datasets.segmentation.segmentation_dataset import SegmentationDataset
+from synthscript.training.yolo._dataset_trainer import DatasetTrainerMixin
 from synthscript.training.yolo.formatters import YOLOSegmentationFormatter
 
 
-class SegmentationDatasetTrainer(SegmentationTrainer):
+class SegmentationDatasetTrainer(DatasetTrainerMixin, SegmentationTrainer):
     """
     A `SegmentationTrainer` that pulls train/val batches from two
     `SegmentationDataset` instances instead of a YOLO-format images/labels folder
@@ -36,46 +35,14 @@ class SegmentationDatasetTrainer(SegmentationTrainer):
         trainer.train()
     """
 
-    train_seg_dataset: SegmentationDataset | None = None
-    val_seg_dataset: SegmentationDataset | None = None
-
-    def get_dataset(self):
-        # short-circuits Ultralytics check_det_dataset(), which expects a YAML
-        # pointing at image or label directories on disk and will error out
-        self.data = {
-            "train": "train",
-            "val": "val",
-            "nc": 1,
-            "names": {0: "line"},
-            "channels": 3,
-        }
-        return self.data
-
-    def build_dataset(
-        self, img_path: str, mode: Literal["train", "val"] = "train", batch=None
-    ):
-        seg_ds = self.train_seg_dataset if mode == "train" else self.val_seg_dataset
-        if seg_ds is None:
-            raise RuntimeError(
-                f"trainer.{mode}_seg_dataset is not set -- assign your "
-                "SegmentationDataset instances before calling .train()."
-            )
-        if seg_ds.formatter is None or isinstance(
-            seg_ds.formatter, YOLOSegmentationFormatter
+    def _prepare_dataset(self, dataset: SegmentationDataset) -> None:
+        if dataset.formatter is None or isinstance(
+            dataset.formatter, YOLOSegmentationFormatter
         ):
-            # the default segmentation target is not acceptable when
-            # a formatter is used.
-            seg_ds.validate_segmentation_targets()
-        if seg_ds.formatter is None:
-            seg_ds.formatter = YOLOSegmentationFormatter(
+            dataset.validate_segmentation_targets()
+        if dataset.formatter is None:
+            dataset.formatter = YOLOSegmentationFormatter(
                 imgsz=self.args.imgsz,
                 mask_ratio=self.args.mask_ratio,
                 overlap_mask=self.args.overlap_mask,
             )
-        return seg_ds
-
-    def plot_training_labels(self):
-        """Skip static label plots because synthetic labels are generated on access."""
-
-    def final_eval(self):
-        print("Skipping final_eval re-validation.")

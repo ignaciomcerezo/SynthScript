@@ -1,7 +1,7 @@
 from abc import ABC, abstractmethod
 from collections.abc import Collection, Sequence
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Literal, TypeVar
 
 import numpy as np
@@ -85,15 +85,30 @@ class BaseAnnotationDataset(Dataset, ABC):
     _renderer: CollageArtist
     _rng: np.random.Generator
 
-    @abstractmethod
     def __init__(
         self,
         pages: Sequence[OCRPage],
         *,
         rng: RNGInput = None,
-        **kwargs,
+        cluster_transform_params: ClusterParams | None = None,
     ) -> None:
-        raise NotImplementedError
+        self._annotated_pages = pages
+        self._orders = None
+        self._use_paragraphs = False
+        self._use_full_pages = False
+        self._recalculate_size_and_sampling_params()
+        self._cluster_params = (
+            replace(cluster_transform_params)
+            if cluster_transform_params is not None
+            else ClusterParams()
+        )
+        self.rng = rng
+        self._mixed_transforms = OCRTransformPack(
+            avoid_intersections=self._cluster_params.avoid_intersections,
+            rng=self.rng,
+        )
+        self._pure_image_transforms = ImageTransformPack(rng=self.rng)
+        self._sync_renderer()
 
     @property
     def rng(self) -> np.random.Generator:
@@ -291,7 +306,9 @@ class BaseAnnotationDataset(Dataset, ABC):
     def __len__(self) -> int:
         return self._size
 
-    def _gets_ann_ids_order_and_identifier(self, index: int) -> tuple[
+    def _gets_ann_ids_order_and_identifier(
+        self, index: int
+    ) -> tuple[
         OCRPage,
         Sequence[str],
         int | Literal["paragraph", "page"],

@@ -1,3 +1,6 @@
+from collections.abc import Mapping
+from types import MappingProxyType
+
 import numpy as np
 from shapely.geometry import Polygon
 
@@ -25,6 +28,22 @@ class OCRTransformPack:
 
         self.avoid_intersections = avoid_intersections
         self.rng = rng
+
+    @property
+    def stages(self) -> Mapping[str, tuple[OCRTransform, ...]]:
+        """Read-only stage snapshot in execution order; transforms retain identity."""
+        return MappingProxyType(
+            {
+                "line": tuple(self._line),
+                "paragraph": tuple(self._paragraph),
+                "page": tuple(self._page),
+            }
+        )
+
+    @property
+    def transforms(self) -> tuple[OCRTransform, ...]:
+        """Configured transforms in stage order, without exposing mutable lists."""
+        return tuple(transform for stage in self.stages.values() for transform in stage)
 
     @property
     def rng(self) -> np.random.Generator:

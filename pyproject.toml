@@ -9,11 +9,7 @@ description = "OCRDataset and OCRTransforms implermentation for fine-tuning an L
 requires-python = ">=3.10"
 dependencies = [
     "numpy>=2.2.0",
-    "label-studio-sdk>=2.0.19",
     "lxml>=6.0.2",
-    "pydantic>=2.10.0,<2.12.4",
-    "python-dotenv>=1.2.2",
-    "requests>=2.32.5",
     "shapely>=2.1.2",
     "tqdm>=4.67.3",
     "torch",
@@ -26,9 +22,12 @@ dependencies = [
 [project.optional-dependencies]
 latex = ["resvg-py>=0.5.0"]
 
-train = [
+yolo = ["ultralytics>=8.3", "torchvision>=0.25.0"]
+label-studio = ["label-studio-sdk>=2.0.19", "pydantic>=2.10.0,<2.12.4"]
+remote = ["requests>=2.32.5", "python-dotenv>=1.2.2"]
+
+vision = [
     "torch>=2.10.0",
-    "ipywidgets>=8.1.8",
     "xformers>=0.0.35; sys_platform == 'linux'",
     "bitsandbytes>=0.49.2; sys_platform == 'linux'",
     "torchvision>=0.25.0",
@@ -46,7 +45,8 @@ train = [
 ]
 
 dev = [
-    "synthscript",
+    "synthscript[label-studio,remote]",
+    "pillow>=12.1.1",
     "ty>=0.0.72",
     "pytest>=9.0.2",
     "ipywidgets",
@@ -60,9 +60,13 @@ dev = [
 
 [tool.setuptools.packages.find]
 include = ["synthscript*"]
+exclude = ["synthscript.metric.calibration*"]
 
 [tool.setuptools.package-data]
 "synthscript.loading.page_xml" = ["resources/*.xsd", "resources/NOTICE"]
+
+[tool.setuptools.exclude-package-data]
+"synthscript.metric" = ["calibration/*"]
 
 [tool.uv.workspace]
 members = [
@@ -75,7 +79,8 @@ peft = { git = "https://github.com/huggingface/peft.git" }
 unsloth = { git = "https://github.com/unslothai/unsloth.git" }
 
 
-[pytest]
+[tool.pytest.ini_options]
+testpaths = ["test/implementation"]
 markers = [
     "audit: marks tests as an audit to the structure of the annotations.",
 ]

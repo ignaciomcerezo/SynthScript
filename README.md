@@ -36,13 +36,18 @@ Install the optional dependencies:
 
 ```bash
 python -m pip install ".[latex]"  # resvg-py for LaTeX rendering
-python -m pip install ".[train]"  # model-training dependencies
+python -m pip install ".[yolo]"   # Ultralytics segmentation and OBB adapters
+python -m pip install ".[vision]" # vision fine-tuning (Unsloth on Linux)
+python -m pip install ".[label-studio]" # Label Studio conversion and SDK
+python -m pip install ".[remote]" # HTTP image bucket and environment loading
+python -m pip install ".[train]"  # compatibility extra: yolo + vision
 python -m pip install ".[dev]"    # pytest, Ruff, and development tools
 ```
 
 LaTeX rendering also requires `latex` or `xelatex` and `dvisvgm` on `PATH`.
-The YOLO trainer modules import `ultralytics`, which is not currently listed
-in the `train` extra. Dependency versions and platform conditions are defined
+Unsloth and its GPU dependencies retain their Linux platform conditions.
+Curriculum and adapter configuration imports do not load model frameworks.
+Dependency versions and platform conditions are defined
 in [pyproject.toml](pyproject.toml).
 
 ## Dataset workflow
@@ -168,6 +173,7 @@ each sample.
 
 ## Tests
 
+Install `.[dev]` for the local integration/formatter test dependencies.
 Implementation tests use local or synthetic objects and do not need the
 annotation server or image bucket:
 
@@ -177,3 +183,5 @@ python -m pytest test/implementation
 
 Renderer cases requiring local TeX tools or `resvg_py` are skipped when those
 dependencies are unavailable.
+Plain `python -m pytest` also selects `test/implementation`. Calibration tests
+skip when the ignored local implementation is absent; audit tests remain opt-in.

@@ -47,11 +47,13 @@ def crop_or_resize(
     yf: int,
     *,
     can_crop: bool = True,
+    copy: bool = False,
 ) -> np.ndarray:
     """
     Transforms an image based on target spans.
     - If can_crop is True and target < original: crops a window of target size.
     - Otherwise, resizes the axis to target size when target != original.
+    - If copy is True, returns an independent, contiguous image.
     """
     h_max, w_max = image.shape[:2]
     target_w = max(1, int(xf - x0))
@@ -84,6 +86,8 @@ def crop_or_resize(
         interp = cv2.INTER_AREA if target_h < curr_h else cv2.INTER_CUBIC
         processed = cv2.resize(processed, (curr_w, target_h), interpolation=interp)
 
+    if copy and (processed is image or not processed.flags.owndata):
+        return processed.copy()
     return processed
 
 

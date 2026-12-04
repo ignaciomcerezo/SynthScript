@@ -1,8 +1,6 @@
 from dataclasses import dataclass, fields
 from typing import Any
 
-from unsloth import FastVisionModel  # ty: ignore[unresolved-import]
-
 
 @dataclass(kw_only=True, slots=True, frozen=True)
 class AdapterParameters:
@@ -44,6 +42,8 @@ class AdapterParameters:
         return result
 
     def get_adapted_model(self):
+        from unsloth import FastVisionModel  # ty: ignore[unresolved-import]
+
         return FastVisionModel.get_peft_model(
             model=self.model,
             finetune_vision_layers=self.finetune_vision_layers,

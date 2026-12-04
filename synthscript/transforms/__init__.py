@@ -8,3 +8,14 @@ from .transforms import (
     ParagraphTransform,
     StrokeTransform,
 )
+
+__all__ = [
+    "BackgroundTransform",
+    "GlobalImageTransform",
+    "LineTransform",
+    "OCRTransform",
+    "PageTransform",
+    "ParagraphTransform",
+    "StrokeMaskConvexHull",
+    "StrokeTransform",
+]

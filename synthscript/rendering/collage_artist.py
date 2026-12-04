@@ -3,12 +3,16 @@ from typing import Literal
 
 import cv2
 import numpy as np
+import shapely
 from shapely.affinity import translate
 from shapely.geometry import Polygon
 
 from synthscript.ocr_units import OCRPage
 from synthscript.ocr_units.ocr_line import OCRLine
-from synthscript.shared.geometry_processing import get_union_rect
+from synthscript.shared.geometry_processing import (
+    get_union_rect,
+    union_rect_from_bounds,
+)
 from synthscript.shared.image_processing import crop_or_resize
 from synthscript.transforms.image_transform_pack import ImageTransformPack
 from synthscript.transforms.ocr_transform_pack import OCRTransformPack
@@ -193,43 +197,41 @@ class CollageArtist:
         if self.pure_image_transform:
             crops = self.pure_image_transform.transform_strokes(crops)
 
-        min_x, min_y, max_x, max_y = get_union_rect(polygons)
-        bg_h, bg_w = image_dimensions
-
-        if self.tight_layout:
-            x0 = int(min_x) - self._margins.left
-            xf = int(max_x) + 1 + self._margins.right
-            y0 = int(min_y) - self._margins.top
-            yf = int(max_y) + 1 + self._margins.bottom
-            can_crop = True
+        if len(polygons) <= 1:
+            min_x, min_y, max_x, max_y = get_union_rect(polygons)
+            origins = [(min_x, min_y)]
         else:
-            x0 = min(0, int(min_x) - self._margins.left)
-            xf = max(bg_w, int(max_x) + 1 + self._margins.right)
-            y0 = min(0, int(min_y) - self._margins.top)
-            yf = max(bg_h, int(max_y) + 1 + self._margins.bottom)
-            can_crop = False
+            rectangles = shapely.bounds(polygons)
+            min_x, min_y, max_x, max_y = union_rect_from_bounds(rectangles)
+            origins = rectangles[:, :2].tolist()
 
-        bg_np = np.asarray(background)
+        x0 = int(min_x) - self._margins.left
+        xf = int(max_x) + 1 + self._margins.right
+        y0 = int(min_y) - self._margins.top
+        yf = int(max_y) + 1 + self._margins.bottom
+        if not self.tight_layout:
+            bg_h, bg_w = image_dimensions
+            x0, xf = min(0, x0), max(bg_w, xf)
+            y0, yf = min(0, y0), max(bg_h, yf)
+
         canvas = crop_or_resize(
-            bg_np, x0=x0, xf=xf, y0=y0, yf=yf, can_crop=can_crop
-        ).copy()
+            np.asarray(background),
+            x0,
+            xf,
+            y0,
+            yf,
+            can_crop=self.tight_layout,
+            copy=True,
+        )
 
         if self.pure_image_transform is not None:
             canvas = self.pure_image_transform.transform_background(canvas)
 
         canvas_h, canvas_w = canvas.shape[:2]
-        for stroke_img, polygon in zip(crops, polygons, strict=True):
-            poly_x0, poly_y0, _, _ = polygon.bounds
-
+        for stroke_img, (poly_x0, poly_y0) in zip(crops, origins, strict=True):
             paste_x = int(poly_x0 - x0)
             paste_y = int(poly_y0 - y0)
-
             sh, sw = stroke_img.shape[:2]
-
-            src_x0 = max(0, -paste_x)
-            src_y0 = max(0, -paste_y)
-            src_x1 = min(sw, canvas_w - paste_x)
-            src_y1 = min(sh, canvas_h - paste_y)
 
             dst_x0 = max(0, paste_x)
             dst_y0 = max(0, paste_y)
@@ -239,31 +241,43 @@ class CollageArtist:
             if dst_x1 <= dst_x0 or dst_y1 <= dst_y0:
                 continue
 
-            stroke_crop = stroke_img[src_y0:src_y1, src_x0:src_x1]
+            stroke_crop = stroke_img[
+                dst_y0 - paste_y : dst_y1 - paste_y,
+                dst_x0 - paste_x : dst_x1 - paste_x,
+            ]
             self._subtract_stroke(canvas[dst_y0:dst_y1, dst_x0:dst_x1], stroke_crop)
 
         if self.pure_image_transform is not None:
             canvas = self.pure_image_transform.transform_global_image(canvas)
 
-        if self.refit_polygons and (
-            return_polygons or self.overlay_mbr or self.overlay_polygons
-        ):
-            # displace the polygons to the new dimensions of the image
-            polygons = [translate(polygon, -x0, -y0) for polygon in polygons]
-
-        if self.overlay_mbr or self.overlay_polygons:
-            canvas = self._line_overlay(
-                refitted_polygons=(
-                    polygons
-                    if self.refit_polygons
-                    else [translate(polygon, -x0, -y0) for polygon in polygons]
-                ),
-                manuscript=canvas,
-                overlay_polygons=self.overlay_polygons,
-                overlay_mbr=self.overlay_mbr,
-            )
+        overlay = self.overlay_mbr or self.overlay_polygons
+        if overlay or (self.refit_polygons and return_polygons):
+            refitted = self._translate_polygons(polygons, -x0, -y0)
+            if self.refit_polygons:
+                polygons = refitted
+            if overlay:
+                canvas = self._line_overlay(
+                    refitted_polygons=refitted,
+                    manuscript=canvas,
+                    overlay_polygons=self.overlay_polygons,
+                    overlay_mbr=self.overlay_mbr,
+                )
 
         return canvas, polygons if return_polygons else []
+
+    @staticmethod
+    def _translate_polygons(
+        polygons: list[Polygon], xoff: int, yoff: int
+    ) -> list[Polygon]:
+        if len(polygons) <= 1 or shapely.has_z(polygons).any():
+            return [translate(polygon, xoff, yoff) for polygon in polygons]
+
+        def shift(coords: np.ndarray) -> np.ndarray:
+            x, y = coords.T
+            # Keep the operation order used by shapely.affinity.translate.
+            return np.stack((1.0 * x + 0.0 * y + xoff, 0.0 * x + 1.0 * y + yoff)).T
+
+        return shapely.transform(polygons, shift).tolist()
 
     @staticmethod
     def _subtract_stroke(canvas: np.ndarray, stroke: np.ndarray) -> None:
@@ -278,20 +292,31 @@ class CollageArtist:
                 "Transformed stroke crops must be grayscale or BGRA; "
                 f"got {stroke.shape}."
             )
-        if stroke.dtype == np.uint8 and canvas.dtype == np.uint8:
-            alpha = stroke[..., 3]
-            if not np.any((alpha != 0) & (alpha != 255)):
-                cv2.subtract(canvas, stroke[..., 0], dst=canvas, mask=alpha)
+        uint8_pair = stroke.dtype == np.uint8 and canvas.dtype == np.uint8
+        if uint8_pair:
+            alpha = cv2.extractChannel(stroke, 3)
+            if cv2.countNonZero(cv2.inRange(alpha, 1, 254)) == 0:
+                cv2.subtract(
+                    canvas, cv2.extractChannel(stroke, 0), dst=canvas, mask=alpha
+                )
                 return
-        # Retain float32 rounding for partial alpha, using fewer temporary arrays.
+        else:
+            alpha = stroke[..., 3]
         ink = stroke[..., 0].astype(np.float32)
-        alpha = stroke[..., 3].astype(np.float32)
+        alpha = alpha.astype(np.float32)
         alpha /= 255.0
         ink *= alpha
-        values = canvas.astype(np.float32)
-        values -= ink
+        if uint8_pair and canvas.ndim == 2:
+            np.subtract(canvas, ink, out=ink)
+            values = ink
+        else:
+            values = canvas.astype(np.float32)
+            values -= ink
         np.clip(values, 0, 255, out=values)
-        canvas[:] = values.astype(np.uint8)
+        if uint8_pair:
+            np.copyto(canvas, values, casting="unsafe")
+        else:
+            canvas[:] = values.astype(np.uint8)
 
     @staticmethod
     def _line_overlay(

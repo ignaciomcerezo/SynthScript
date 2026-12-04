@@ -1,9 +1,11 @@
+from __future__ import annotations
+
 import os
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import TYPE_CHECKING
 from urllib.parse import unquote as url_unquote
 
-from label_studio_sdk import Client
 from shapely import make_valid
 from shapely.geometry import Polygon
 from tqdm.auto import tqdm
@@ -39,6 +41,15 @@ from .ls_typed_dicts import (
     RectangleResult,
     SimplifiedTask,
 )
+
+if TYPE_CHECKING:
+    from label_studio_sdk import Client
+
+
+def _make_client(*, url: str, api_key: str) -> Client:
+    from label_studio_sdk import Client
+
+    return Client(url=url, api_key=api_key)
 
 
 class _LSUsersManager:
@@ -96,7 +107,7 @@ class LabelStudioInterface(ExternalInterface):
         ls_server_url: str | None = None,
         token_env_var: str = "LS_TOKEN",
         url_env_var: str = "LS_URL",
-    ) -> "LabelStudioInterface":
+    ) -> LabelStudioInterface:
         if (token_env_var not in os.environ) and (ls_token is None):
             raise ValueError(
                 f"{token_env_var} no está presente en las variables de entorno."
@@ -119,7 +130,7 @@ class LabelStudioInterface(ExternalInterface):
 
     def test_connection_successful(self) -> bool:
         try:
-            client = Client(url=self.url, api_key=self.token)
+            client = _make_client(url=self.url, api_key=self.token)
             client.check_connection()
             print("LSI Connection successful.")
             return True
@@ -168,7 +179,7 @@ class LabelStudioInterface(ExternalInterface):
             return False
 
         if project is None:
-            ls_client = Client(url=self.url, api_key=self.token)
+            ls_client = _make_client(url=self.url, api_key=self.token)
             project = ls_client.get_project(id=self.project_id)
 
         latest_remote_update = self._get_latest_update_of_project(project)
@@ -182,7 +193,7 @@ class LabelStudioInterface(ExternalInterface):
 
     def _update_usernames(self, ls_client: Client | None = None) -> None:
         if ls_client is None:
-            ls_client = Client(url=self.url, api_key=self.token)
+            ls_client = _make_client(url=self.url, api_key=self.token)
 
         users = ls_client.get_users()
         user_ids = [user.id for user in users]
@@ -202,7 +213,7 @@ class LabelStudioInterface(ExternalInterface):
             print(f"LSI configured with online={self.online}; skipping remote fetch.")
             return []
 
-        ls_client = Client(url=self.url, api_key=self.token)
+        ls_client = _make_client(url=self.url, api_key=self.token)
         project = ls_client.get_project(id=self.project_id)
 
         self._update_usernames()

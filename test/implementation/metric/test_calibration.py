@@ -1,5 +1,9 @@
 import pytest
 
+pytest.importorskip(
+    "synthscript.metric.calibration", reason="Local calibration is ignored"
+)
+
 from synthscript.metric.ast.parser import LatexParser
 from synthscript.metric.calibration import (
     CalibrationObjective,

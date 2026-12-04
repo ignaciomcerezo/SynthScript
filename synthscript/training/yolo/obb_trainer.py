@@ -1,14 +1,13 @@
-from typing import Literal
-
 from ultralytics.models.yolo.obb.train import (  # ty: ignore[unresolved-import]
     OBBTrainer,
 )
 
 from synthscript.datasets.segmentation.segmentation_dataset import SegmentationDataset
+from synthscript.training.yolo._dataset_trainer import DatasetTrainerMixin
 from synthscript.training.yolo.formatters import YOLOOBBFormatter
 
 
-class OBBDatasetTrainer(OBBTrainer):
+class OBBDatasetTrainer(DatasetTrainerMixin, OBBTrainer):
     """Train Ultralytics OBB models directly from SegmentationDataset instances.
 
     Polygons are converted to minimum rotated rectangles, so datasets with either
@@ -29,34 +28,6 @@ class OBBDatasetTrainer(OBBTrainer):
         trainer.train()
     """
 
-    train_seg_dataset: SegmentationDataset | None = None
-    val_seg_dataset: SegmentationDataset | None = None
-
-    def get_dataset(self):
-        self.data = {
-            "train": "train",
-            "val": "val",
-            "nc": 1,
-            "names": {0: "line"},
-            "channels": 3,
-        }
-        return self.data
-
-    def build_dataset(
-        self, img_path: str, mode: Literal["train", "val"] = "train", batch=None
-    ):
-        seg_ds = self.train_seg_dataset if mode == "train" else self.val_seg_dataset
-        if seg_ds is None:
-            raise RuntimeError(
-                f"trainer.{mode}_seg_dataset is not set -- assign your "
-                "SegmentationDataset instances before calling .train()."
-            )
-        if seg_ds.formatter is None:
-            seg_ds.formatter = YOLOOBBFormatter(imgsz=self.args.imgsz)
-        return seg_ds
-
-    def plot_training_labels(self):
-        """Skip static label plots because synthetic labels are generated on access."""
-
-    def final_eval(self):
-        print("Skipping final_eval re-validation.")
+    def _prepare_dataset(self, dataset: SegmentationDataset) -> None:
+        if dataset.formatter is None:
+            dataset.formatter = YOLOOBBFormatter(imgsz=self.args.imgsz)

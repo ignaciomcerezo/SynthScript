@@ -1,14 +1,17 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from copy import copy
+from types import MappingProxyType
+from typing import Any
 
 import numpy as np
 import shapely
 from shapely.geometry import Polygon
 
 from synthscript.ocr_units import OCRLine, OCRParagraph
+from synthscript.shared.configuration import configuration_representation
 from synthscript.shared.parameters import RandomizedParameter, RNGInput
 
 line_group_equivalent_type = (
@@ -20,6 +23,30 @@ line_group_equivalent_type = (
 
 
 class _RandomizedTransform:
+    @property
+    def parameters(self) -> Mapping[str, Any]:
+        """Read-only parameter snapshot, retaining parameter object identity.
+
+        Custom transforms can override this property to declare their public
+        configuration explicitly. RNG and internal dispatch state are excluded.
+        """
+        return MappingProxyType(
+            {
+                name.lstrip("_"): value
+                for name, value in vars(self).items()
+                if name
+                not in {"_rng", "_probability", "may_cause_intersections", "type2map"}
+            }
+        )
+
+    def get_config(self) -> dict[str, Any]:
+        """Return an inspection snapshot without sampling any parameters."""
+        return {
+            "name": type(self).__name__,
+            "arguments": configuration_representation(self.parameters),
+            "probability": self.probability,
+        }
+
     @property
     def probability(self) -> float:
         return getattr(self, "_probability", 1.0)
@@ -34,12 +61,7 @@ class _RandomizedTransform:
         return self.probability == 1 or self.rng.random() < self.probability
 
     def __repr__(self) -> str:
-        arguments = [
-            f"{name.lstrip('_')}={value!r}"
-            for name, value in vars(self).items()
-            if name
-            not in {"_rng", "_probability", "may_cause_intersections", "type2map"}
-        ]
+        arguments = [f"{name}={value!r}" for name, value in self.parameters.items()]
         arguments.append(f"probability={self.probability!r}")
         return f"{type(self).__name__}({', '.join(arguments)})"
 
