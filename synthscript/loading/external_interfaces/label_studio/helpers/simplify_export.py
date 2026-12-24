@@ -18,7 +18,7 @@ newline = "\n"
 tab = "\t"
 
 
-def resolve_text_for_group(group: list[ResultItem], full_text: str) -> list[str]:
+def resolve_text_for_group(group: list[ResultItem], full_text: str | None) -> list[str]:
     correction_res_list: list[TextCorrectionResult] = [
         r for r in group if isinstance(r, TextCorrectionResult)
     ]
@@ -49,11 +49,8 @@ def resolve_text_for_group(group: list[ResultItem], full_text: str) -> list[str]
             t = val.text
             return t if isinstance(t, list) else [t]
 
-        if full_text:
-            try:
-                return [full_text[int(val.start) : int(val.end)]]
-            except Exception:
-                pass
+        if full_text and val.start is not None and val.end is not None:
+            return [full_text[val.start : val.end]]
     return []
 
 
@@ -104,6 +101,7 @@ def simplify_task(task_input: dict | LabelStudioTask) -> SimplifiedTask:
         new_results: list[SimplifiedResultItem] = []
         results_by_id: dict[str, list[ResultItem]] = {}
         relations: list[RelationResult] = []
+        empty_text_ids: set[str] = set()
 
         for res in (convert_result_raw(r) for r in ann.result):
             if isinstance(res, RelationResult):
@@ -126,7 +124,7 @@ def simplify_task(task_input: dict | LabelStudioTask) -> SimplifiedTask:
             else:
                 final_text_list = resolve_text_for_group(group, full_text)
                 if not final_text_list:
-                    empty_boxes_on_page += 1
+                    empty_text_ids.add(rid)
                     continue
 
                 if len(final_text_list) > 1:
@@ -144,7 +142,8 @@ def simplify_task(task_input: dict | LabelStudioTask) -> SimplifiedTask:
                         else "<sin etiqueta original>"
                     )
                     print(
-                        f"Task {task.id}: segment '{original_text}' has multiple corrections."
+                        f"Task {task.id}: segment '{original_text}' "
+                        "has multiple corrections."
                     )
 
                 final_text = final_text_list[0]
@@ -160,9 +159,15 @@ def simplify_task(task_input: dict | LabelStudioTask) -> SimplifiedTask:
                     )
                     new_results.append(synthetic_res)
                 else:
-                    empty_boxes_on_page += 1
+                    empty_text_ids.add(rid)
 
-        new_results.extend(relations)
+        empty_boxes_on_page += len(empty_text_ids)
+        new_results.extend(
+            relation
+            for relation in relations
+            if relation.from_id not in empty_text_ids
+            and relation.to_id not in empty_text_ids
+        )
         simplified_annotations.append(
             SimplifiedAnnotation.model_validate(
                 {**ann.model_dump(), "result": new_results}
@@ -182,7 +187,7 @@ def simplify_tasks(
 ) -> list[SimplifiedTask]:
     simplified_tasks = []
 
-    for task in tqdm(tasks):
+    for task in tqdm(tasks, desc="Task simplification"):
         simplified_tasks.append(simplify_task(task))
 
     return simplified_tasks

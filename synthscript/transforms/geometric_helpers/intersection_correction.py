@@ -4,10 +4,36 @@ from shapely import Polygon
 from shapely.affinity import translate
 from shapely.prepared import prep
 
+from synthscript.shared.geometry_processing import (
+    group_convex_hulls,
+    translate_polygon_group,
+)
 from synthscript.transforms.geometric_helpers.line_group_info import LineGroupInfo
 from synthscript.transforms.geometric_helpers.polygon_separation import (
     separate_polygons,
 )
+
+
+def _nonadjacent_clear(polygons: np.ndarray, delta: float) -> bool:
+    if len(polygons) <= 2:
+        return True
+
+    bounds = shapely.bounds(polygons)
+    if np.isfinite(delta) and delta > 0 and np.isfinite(bounds).all():
+        scale = max(1.0, float(np.max(np.abs(bounds))))
+        # Keep rounding from excluding candidates near the distance threshold.
+        padding = delta + (4 * np.finfo(float).eps) * scale
+        expanded = bounds + np.array([-padding, -padding, padding, padding])
+        if np.isfinite(expanded).all():
+            first, second = shapely.STRtree(polygons).query(shapely.box(*expanded.T))
+            keep = second > first + 1
+            first, second = first[keep], second[keep]
+            return bool(
+                np.all(shapely.distance(polygons[first], polygons[second]) >= delta)
+            )
+
+    first, second = np.triu_indices(len(polygons), k=2)
+    return bool(np.all(shapely.distance(polygons[first], polygons[second]) >= delta))
 
 
 def avoid_line_intersections(
@@ -21,15 +47,10 @@ def avoid_line_intersections(
     if n <= 1:
         return polygons
 
-    adjacent_distances = shapely.distance(polygons[:-1], polygons[1:])
-    if np.all(adjacent_distances >= delta):
-        # A short intervening line can leave two nonadjacent lines touching.
-        first, second = np.triu_indices(n, k=2)
-        polygon_array = np.asarray(polygons, dtype=object)
-        if np.all(
-            shapely.distance(polygon_array[first], polygon_array[second]) >= delta
-        ):
-            return polygons
+    polygon_array = np.asarray(polygons, dtype=object)
+    adjacent_distances = shapely.distance(polygon_array[:-1], polygon_array[1:])
+    if np.all(adjacent_distances >= delta) and _nonadjacent_clear(polygon_array, delta):
+        return polygons
 
     lg_info = LineGroupInfo.from_polygons(polygons)
     original_center = lg_info.center
@@ -55,18 +76,16 @@ def avoid_line_intersections(
     raw_forward_push = np.cumsum(pairwise_displacements)
     displacement_along_line = raw_forward_push - np.mean(raw_forward_push)
 
-    for k in range(n):
-        scalar_shift = displacement_along_line[k]
-        if abs(scalar_shift) < 1e-12:
-            continue
-        movement = scalar_shift * reading_dir
-        polygons[k] = translate(
-            polygons[k],
-            xoff=movement[0],
-            yoff=movement[1],
+    moved = np.flatnonzero(~(np.abs(displacement_along_line) < 1e-12))
+    if len(moved):
+        moved_polygons = translate_polygon_group(
+            polygon_array[moved].tolist(),
+            displacement_along_line[moved, None] * reading_dir,
         )
+        for k, polygon in zip(moved, moved_polygons, strict=True):
+            polygons[k] = polygon
 
-    poly_bounds = np.array([p.bounds for p in polygons], dtype=float)
+    poly_bounds = shapely.bounds(polygons)
 
     for k in range(1, n):
         max_reversal = float(raw_forward_push[k])
@@ -104,7 +123,13 @@ def avoid_line_intersections(
             ]
             base_coords = np.asarray(polygon.exterior.coords, dtype=float)[:, :2]
 
-            def intersects_previous(distance: float) -> bool:
+            def intersects_previous(
+                distance: float,
+                bounds=(bx0, by0, bx1, by1),
+                active_candidates=active_candidates,
+                base_coords=base_coords,
+            ) -> bool:
+                bx0, by0, bx1, by1 = bounds
                 off_x = -reading_dir[0] * distance
                 off_y = -reading_dir[1] * distance
                 cbx0 = bx0 + off_x
@@ -116,7 +141,9 @@ def avoid_line_intersections(
                 for prepared_prev, (pbx0, pby0, pbx1, pby1) in active_candidates:
                     if cbx0 <= pbx1 and cbx1 >= pbx0 and cby0 <= pby1 and cby1 >= pby0:
                         if candidate is None:
-                            candidate = shapely.polygons(base_coords + (off_x, off_y))
+                            candidate = shapely.polygons(
+                                np.add(base_coords, (off_x, off_y))
+                            )
                         if prepared_prev.intersects(candidate):
                             return True
                 return False
@@ -155,19 +182,25 @@ def avoid_line_intersections(
     # The adjacent forward pass and its contraction can miss nonadjacent
     # collisions when line widths or positions vary. Resolve each line against
     # every already settled predecessor before restoring the group center.
+    projected_count = 0
+    previous_max = None
     for k in range(1, n):
         previous = polygons[:k]
         polygon = polygons[k]
         if np.all(shapely.distance(previous, polygon) >= delta):
             continue
 
-        previous_max = max(
-            (np.asarray(p.exterior.coords)[:, :2] @ reading_dir).max() for p in previous
-        )
+        for settled in previous[projected_count:]:
+            rightmost = (np.asarray(settled.exterior.coords)[:, :2] @ reading_dir).max()
+            previous_max = (
+                rightmost if previous_max is None else max(previous_max, rightmost)
+            )
+        projected_count = k
         coordinates = np.asarray(polygon.exterior.coords)[:, :2]
         current_min = (coordinates @ reading_dir).min()
         lo = 0.0
         # Disjoint projections give a safe upper bound in any line layout.
+        assert previous_max is not None
         hi = float(previous_max - current_min + delta + max(contact_epsilon, 1e-8))
         for _ in range(binary_iterations):
             if hi - lo <= 1e-3:
@@ -188,12 +221,9 @@ def avoid_line_intersections(
     center_shift_y = original_center[1] - new_center[1]
 
     if abs(center_shift_x) > 1e-12 or abs(center_shift_y) > 1e-12:
-        for i in range(n):
-            polygons[i] = translate(
-                polygons[i],
-                xoff=center_shift_x,
-                yoff=center_shift_y,
-            )
+        polygons[:] = translate_polygon_group(
+            polygons, (center_shift_x, center_shift_y)
+        )
 
     return polygons
 
@@ -208,7 +238,7 @@ def avoid_paragraph_intersections(
     # line  from a paragraph could be interleaved in the space between the lines of
     # another.
     _, shifts = separate_polygons(
-        [shapely.GeometryCollection(group).convex_hull for group in polygon_groups],
+        group_convex_hulls(polygon_groups),
         delta=delta,
         max_iterations=max_iterations,
         damping=damping,
@@ -217,7 +247,6 @@ def avoid_paragraph_intersections(
     for polygon_group, shift in zip(polygon_groups, shifts, strict=True):
         if not np.any(shift):
             continue
-        for i in range(len(polygon_group)):
-            polygon_group[i] = translate(polygon_group[i], shift[0], shift[1])
+        polygon_group[:] = translate_polygon_group(polygon_group, shift)
 
     return polygon_groups

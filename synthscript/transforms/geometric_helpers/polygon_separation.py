@@ -1,9 +1,10 @@
 from dataclasses import dataclass
 
 import numpy as np
+import shapely
 from shapely import Polygon
-from shapely.affinity import translate
 
+from synthscript.shared.geometry_processing import translate_polygon_group
 from synthscript.shared.parameters import Vector2D
 
 _EPSILON = 1e-12
@@ -36,8 +37,9 @@ class _SatPair:
     max_b: np.ndarray
 
     @classmethod
-    def from_coords(cls, coords_a: np.ndarray, coords_b: np.ndarray) -> "_SatPair":
-        axes = np.concatenate((_polygon_axes(coords_a), _polygon_axes(coords_b)))
+    def from_coords(
+        cls, coords_a: np.ndarray, coords_b: np.ndarray, axes: np.ndarray
+    ) -> "_SatPair":
         if len(axes) == 0:
             empty = np.empty(0, dtype=float)
             return cls(axes, empty, empty, empty, empty)
@@ -60,18 +62,20 @@ class _SatPair:
 
         offset_a = self.axes @ shift_a
         offset_b = self.axes @ shift_b
-        min_a = self.min_a + offset_a
-        max_a = self.max_a + offset_a
-        min_b = self.min_b + offset_b
-        max_b = self.max_b + offset_b
-        overlaps = np.minimum(max_a, max_b) - np.maximum(min_a, min_b)
+        overlaps = self.max_a + offset_a
+        lower = self.min_a + offset_a
+        np.minimum(overlaps, self.max_b + offset_b, out=overlaps)
+        np.maximum(lower, self.min_b + offset_b, out=lower)
+        overlaps -= lower
 
         if np.any(overlaps <= 0):
             return None
 
         axis_index = int(np.argmin(overlaps))
-        center_a = 0.5 * (min_a[axis_index] + max_a[axis_index])
-        center_b = 0.5 * (min_b[axis_index] + max_b[axis_index])
+        a = offset_a[axis_index]
+        b = offset_b[axis_index]
+        center_a = 0.5 * ((self.min_a[axis_index] + a) + (self.max_a[axis_index] + a))
+        center_b = 0.5 * ((self.min_b[axis_index] + b) + (self.max_b[axis_index] + b))
         sign = 1.0 if center_b >= center_a else -1.0
         return self.axes[axis_index] * overlaps[axis_index] * sign
 
@@ -90,19 +94,22 @@ def separate_polygons(
     if n <= 1:
         return list(polygons), [shift for shift in shifts]
 
-    current = list(polygons)
+    current = np.asarray(polygons, dtype=object)
     coords = [_coords_of(polygon) for polygon in polygons]
-    centroids = np.array(
-        [(polygon.centroid.x, polygon.centroid.y) for polygon in polygons],
-        dtype=float,
-    )
-    bounds = np.array([polygon.bounds for polygon in polygons], dtype=float)
+    centers = shapely.centroid(current)
+    if shapely.is_empty(centers).any():
+        centroids = np.array([(center.x, center.y) for center in centers], dtype=float)
+    else:
+        centroids = np.column_stack((shapely.get_x(centers), shapely.get_y(centers)))
+    bounds = shapely.bounds(current)
+    axes: dict[int, np.ndarray] = {}
 
     first, second = np.triu_indices(n, k=1)
     sat_pairs: dict[int, _SatPair] = {}
+    moves = np.empty_like(shifts)
 
     for _ in range(max_iterations):
-        moves = np.zeros((n, 2), dtype=float)
+        moves.fill(0)
         any_adjustment = False
 
         # Filter all pairs in NumPy, retaining the original processing order.
@@ -112,18 +119,33 @@ def separate_polygons(
             | (bounds[first, 1] - delta > bounds[second, 3])
             | (bounds[first, 3] + delta < bounds[second, 1])
         )
+        pairs = []
+        distance_pairs = []
         for pair_index in np.flatnonzero(~far_apart):
             i, j = int(first[pair_index]), int(second[pair_index])
-            sat_pair = sat_pairs.get(int(pair_index))
+            sat_pair = sat_pairs.get(pair_index)
             if sat_pair is None:
-                # Distant pairs may become candidates after movement; build their
-                # translation-invariant SAT cache only when they are needed.
-                sat_pair = _SatPair.from_coords(coords[i], coords[j])
-                sat_pairs[int(pair_index)] = sat_pair
+                if i not in axes:
+                    axes[i] = _polygon_axes(coords[i])
+                if j not in axes:
+                    axes[j] = _polygon_axes(coords[j])
+                sat_pair = _SatPair.from_coords(
+                    coords[i], coords[j], np.concatenate((axes[i], axes[j]))
+                )
+                sat_pairs[pair_index] = sat_pair
 
             mtv = sat_pair.minimum_translation_vector(shifts[i], shifts[j])
+            pairs.append((i, j, mtv))
             if mtv is None:
-                gap = current[i].distance(current[j])
+                distance_pairs.append((i, j))
+
+        distances = iter(())
+        if distance_pairs:
+            i_idx, j_idx = np.asarray(distance_pairs).T
+            distances = iter(shapely.distance(current[i_idx], current[j_idx]))
+        for i, j, mtv in pairs:
+            if mtv is None:
+                gap = float(next(distances))
                 if gap >= delta:
                     continue
 
@@ -147,9 +169,12 @@ def separate_polygons(
 
         move_lengths_sq = np.einsum("ij,ij->i", moves, moves)
         moved = move_lengths_sq > _EPSILON**2
+        if np.any(moved):
+            current[moved] = translate_polygon_group(
+                current[moved].tolist(), moves[moved]
+            )
         for i in np.flatnonzero(moved):
             move = moves[i]
-            current[i] = translate(current[i], xoff=move[0], yoff=move[1])
             shifts[i] += move
             bounds[i, (0, 2)] += move[0]
             bounds[i, (1, 3)] += move[1]
@@ -157,4 +182,4 @@ def separate_polygons(
         if not np.any(moved) or float(move_lengths_sq.max()) < tol * tol:
             break
 
-    return current, [shift for shift in shifts]
+    return current.tolist(), [shift for shift in shifts]

@@ -1,4 +1,5 @@
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from itertools import chain
 from types import MappingProxyType
 
 import numpy as np
@@ -36,7 +37,7 @@ class ImageTransformPack:
     @property
     def transforms(self) -> tuple[ImageTransformType, ...]:
         """Configured transforms in stage order, without exposing mutable lists."""
-        return tuple(transform for stage in self.stages.values() for transform in stage)
+        return tuple(self._all_transforms())
 
     @property
     def rng(self) -> np.random.Generator:
@@ -49,11 +50,11 @@ class ImageTransformPack:
             if isinstance(value, np.random.Generator)
             else np.random.default_rng(value)
         )
-        for transform in self._all_transforms():
+        for transform in tuple(self._all_transforms()):
             transform.rng = self._rng
 
-    def _all_transforms(self) -> list[ImageTransformType]:
-        return [*self._stroke, *self._background, *self._global_image]
+    def _all_transforms(self) -> Iterator[ImageTransformType]:
+        return chain(self._stroke, self._background, self._global_image)
 
     @property
     def is_identity(self) -> bool:

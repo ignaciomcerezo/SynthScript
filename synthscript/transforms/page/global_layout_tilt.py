@@ -11,8 +11,8 @@ from synthscript.transforms.transforms import (
 
 from ._layout_helpers import (
     ordered_layout_axes,
-    paragraph_hulls,
-    translate_polygon_group,
+    paragraph_bounds_centers,
+    translate_polygon_groups,
 )
 
 
@@ -53,16 +53,14 @@ class GlobalLayoutTilt(PageTransform):
         if len(polygon_groups) < 2:
             return image_groups, polygon_groups
 
-        hulls = paragraph_hulls(polygon_groups)
-        centers, reading_direction, orthogonal_direction = ordered_layout_axes(hulls)
+        centers = paragraph_bounds_centers(polygon_groups)
+        centers, reading_direction, orthogonal_direction = ordered_layout_axes(centers)
 
         coordinates = centers @ reading_direction
         centered_coordinates = coordinates - float(np.mean(coordinates))
         slope = float(np.tan(np.deg2rad(self._angle_degrees())))
         offsets = slope * centered_coordinates
 
-        new_polygon_groups = [
-            translate_polygon_group(polygons, orthogonal_direction * offset)
-            for polygons, offset in zip(polygon_groups, offsets, strict=True)
-        ]
-        return image_groups, new_polygon_groups
+        return image_groups, translate_polygon_groups(
+            polygon_groups, orthogonal_direction * offsets[:, None]
+        )

@@ -2,16 +2,17 @@ from collections.abc import Sequence
 
 import cv2
 import numpy as np
-from shapely.affinity import scale
 from shapely.geometry import Polygon
 
+from synthscript.shared.geometry_processing import affine_polygon_group
+from synthscript.shared.image_processing import resize_stroke
 from synthscript.shared.parameters import Parameter, TrimmedNormalDistribution
 from synthscript.transforms.transforms import (
     PageTransform,
     line_group_equivalent_type,
 )
 
-from ._layout_helpers import paragraph_hulls, polygon_center
+from ._layout_helpers import paragraph_bounds_centers
 
 
 class ParagraphScaleJitter(PageTransform):
@@ -49,25 +50,17 @@ class ParagraphScaleJitter(PageTransform):
         if not polygon_groups:
             return image_groups, polygon_groups
 
-        hulls = paragraph_hulls(polygon_groups)
+        centers = paragraph_bounds_centers(polygon_groups)
         new_image_groups: list[list[np.ndarray]] = []
         new_polygon_groups: list[list[Polygon]] = []
 
-        for images, polygons, hull in zip(
-            image_groups, polygon_groups, hulls, strict=True
+        for images, polygons, (x, y) in zip(
+            image_groups, polygon_groups, centers, strict=True
         ):
             factor = self._scale_factor()
-            center = tuple(polygon_center(hull))
-
-            scaled_polygons = [
-                scale(
-                    polygon,
-                    xfact=factor,
-                    yfact=factor,
-                    origin=center,
-                )
-                for polygon in polygons
-            ]
+            scaled_polygons = affine_polygon_group(
+                polygons, (factor, 0.0, 0.0, factor), (x - x * factor, y - y * factor)
+            )
 
             interpolation = cv2.INTER_AREA if factor < 1.0 else cv2.INTER_CUBIC
             scaled_images: list[np.ndarray] = []
@@ -76,10 +69,8 @@ class ParagraphScaleJitter(PageTransform):
                 new_width = max(1, round(width * factor))
                 new_height = max(1, round(height * factor))
                 scaled_images.append(
-                    cv2.resize(
-                        image,
-                        (new_width, new_height),
-                        interpolation=interpolation,
+                    resize_stroke(
+                        image, new_width, new_height, interpolation=interpolation
                     )
                 )
 

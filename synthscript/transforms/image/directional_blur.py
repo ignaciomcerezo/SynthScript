@@ -41,14 +41,19 @@ class DirectionalBlur(StrokeTransform):
 
         exponent = np.zeros((y.size, x.size), dtype=np.float64)
         if sigma_x > 0.0:
-            exponent += (rotated_x / sigma_x) ** 2
+            rotated_x /= sigma_x
+            np.square(rotated_x, out=rotated_x)
+            exponent += rotated_x
         else:
             exponent[~np.isclose(rotated_x, 0.0, atol=1e-12)] = np.inf
         if sigma_y > 0.0:
-            exponent += (rotated_y / sigma_y) ** 2
+            rotated_y /= sigma_y
+            np.square(rotated_y, out=rotated_y)
+            exponent += rotated_y
         else:
             exponent[~np.isclose(rotated_y, 0.0, atol=1e-12)] = np.inf
 
-        kernel = np.exp(-0.5 * exponent)
-        kernel /= kernel.sum()
-        return cv2.filter2D(image, -1, kernel, borderType=cv2.BORDER_REFLECT_101)
+        exponent *= -0.5
+        np.exp(exponent, out=exponent)
+        exponent /= exponent.sum()
+        return cv2.filter2D(image, -1, exponent, borderType=cv2.BORDER_REFLECT_101)

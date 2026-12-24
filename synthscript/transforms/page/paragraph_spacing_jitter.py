@@ -10,10 +10,10 @@ from synthscript.transforms.transforms import (
 )
 
 from ._layout_helpers import (
-    center_data,
+    center_in_place,
     ordered_layout_axes,
-    paragraph_hulls,
-    translate_polygon_group,
+    paragraph_bounds_centers,
+    translate_polygon_groups,
 )
 
 
@@ -55,14 +55,15 @@ class ParagraphSpacingJitter(PageTransform):
         if len(polygon_groups) < 2:
             return image_groups, polygon_groups
 
-        hulls = paragraph_hulls(polygon_groups)
-        centers, reading_direction, _ = ordered_layout_axes(hulls)
+        centers = paragraph_bounds_centers(polygon_groups)
+        centers, reading_direction, _ = ordered_layout_axes(centers)
 
-        cumulative_shift = np.zeros(len(hulls), dtype=float)
-        for i in range(1, len(hulls)):
-            original_gap = float(np.dot(centers[i] - centers[i - 1], reading_direction))
+        cumulative_shift = np.zeros(len(centers), dtype=float)
+        for i in range(1, len(centers)):
+            step = centers[i] - centers[i - 1]
+            original_gap = float(np.dot(step, reading_direction))
             if original_gap <= 0:
-                original_gap = float(np.linalg.norm(centers[i] - centers[i - 1]))
+                original_gap = float(np.linalg.norm(step))
             if original_gap <= 0:
                 continue
 
@@ -70,9 +71,7 @@ class ParagraphSpacingJitter(PageTransform):
             new_gap = original_gap * (1.0 + relative_change)
             cumulative_shift[i] = cumulative_shift[i - 1] + (new_gap - original_gap)
 
-        cumulative_shift = center_data(cumulative_shift)
-        new_polygon_groups = [
-            translate_polygon_group(polygons, reading_direction * shift)
-            for polygons, shift in zip(polygon_groups, cumulative_shift, strict=True)
-        ]
-        return image_groups, new_polygon_groups
+        center_in_place(cumulative_shift)
+        return image_groups, translate_polygon_groups(
+            polygon_groups, reading_direction * cumulative_shift[:, None]
+        )

@@ -58,7 +58,8 @@ class _RandomizedTransform:
         self._probability = value
 
     def should_apply(self) -> bool:
-        return self.probability == 1 or self.rng.random() < self.probability
+        probability = self.probability
+        return probability == 1 or (probability > 0 and self.rng.random() < probability)
 
     def __repr__(self) -> str:
         arguments = [f"{name}={value!r}" for name, value in self.parameters.items()]
@@ -268,15 +269,12 @@ class PageTransform(OCRTransform):
         line_equivalent_groups: Sequence[line_group_equivalent_type,],
     ) -> tuple[list[list[np.ndarray]], list[list[Polygon]]]:
 
-        groups = [
-            ParagraphTransform._extract_polygons_and_images(element)
-            for element in line_equivalent_groups
-        ]
         image_groups = []
         polygon_groups = []
-        for group in groups:
-            image_groups.append(group[0])
-            polygon_groups.append(group[1])
+        for element in line_equivalent_groups:
+            images, polygons = ParagraphTransform._extract_polygons_and_images(element)
+            image_groups.append(images)
+            polygon_groups.append(polygons)
 
         return image_groups, polygon_groups
 

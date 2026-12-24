@@ -1,18 +1,17 @@
-
 from pydantic import BaseModel
 
 
 class TextRegionValue(BaseModel):
-    start: int
-    end: int
-    text: str
-    labels: list[str]
+    start: int | None = None
+    end: int | None = None
+    text: str | list[str] | None = None
+    labels: list[str] | None = None
 
 
 class TextCorrectionValue(BaseModel):
-    start: int
-    end: int
-    text: list[str]
+    start: int | None = None
+    end: int | None = None
+    text: str | list[str] | None = None
 
 
 class RectangleValue(BaseModel):
@@ -21,10 +20,10 @@ class RectangleValue(BaseModel):
     width: float | int
     height: float | int
     rotation: float | int
-    rectanglelabels: list[str]
+    rectanglelabels: list[str] | None = None
 
 
 class PolygonValue(BaseModel):
     points: list[list[float | int]]
-    closed: bool
-    polygonlabels: list[str]
+    closed: bool | None = None
+    polygonlabels: list[str] | None = None

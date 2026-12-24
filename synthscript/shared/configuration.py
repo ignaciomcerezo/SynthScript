@@ -1,3 +1,4 @@
+import math
 from collections.abc import Mapping
 from typing import Any
 
@@ -10,7 +11,7 @@ def configuration_representation(value: Any) -> Any:
     if value is None or isinstance(value, (str, bool, int)):
         return value
     if isinstance(value, float):
-        return str(value)
+        return value if math.isfinite(value) else str(value)
     if isinstance(value, np.ndarray):
         return configuration_representation(value.tolist())
     if isinstance(value, Mapping):

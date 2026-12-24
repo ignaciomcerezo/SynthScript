@@ -203,9 +203,14 @@ class DiscreteDistribution(RandomizedParameter, Generic[T]):
         self.rng = rng
 
     def __call__(self) -> T:
-        return self._rng.choice(
-            self._values, p=self._probabilities
-        )  # ty: ignore[no-matching-overload]
+        if (
+            len(self._values) == len(self._probabilities) == 1
+            and self._probabilities[0] == 1
+        ):
+            values = np.asarray(self._values)
+            if values.ndim == 1:
+                return values[0]
+        return self._rng.choice(self._values, p=self._probabilities)  # ty: ignore[no-matching-overload]
 
     def __repr__(self) -> str:
         return (

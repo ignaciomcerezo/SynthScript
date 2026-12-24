@@ -39,6 +39,17 @@ class InkFade(StrokeTransform):
             raise ValueError(f"Unsupported fade direction: {direction!r}")
 
         shape = (1, image.shape[1]) + (1,) * (image.ndim - 2)
+        if image.dtype == np.uint8:
+            faded = np.empty_like(image)
+            np.multiply(
+                image,
+                fade.reshape(shape),
+                out=faded,
+                dtype=np.float32,
+                casting="unsafe",
+            )
+            return faded
+
         faded = image.astype(np.float32)
         faded *= fade.reshape(shape)
         return faded.astype(image.dtype, copy=False)

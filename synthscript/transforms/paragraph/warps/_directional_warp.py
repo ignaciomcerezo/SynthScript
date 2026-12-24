@@ -47,28 +47,27 @@ class _DirectionalArchWarp(ParagraphTransform):
         images, polygons = self._extract_polygons_and_images(line_equivalent_group)
 
         if not polygons:
-            return list(images), list(polygons)
+            return images, list(polygons)
 
-        reading_dir = LineGroupInfo.from_polygons(polygons).reading_direction
+        info = LineGroupInfo.from_polygons(polygons)
+        reading_dir = info.reading_direction
         orthogonal_dir = LineGroupInfo.compute_orthogonal_direction(
-            [LineGroupInfo.poly_center(polygon) for polygon in polygons], reading_dir
+            info.centers, reading_dir
         )
 
         domain_dir, disp_dir = self._axes(reading_dir, orthogonal_dir)
 
         domain_min, domain_max = self._domain_bounds(polygons, domain_dir)
 
-        new_polygons = []
         new_images = []
 
         amplitude = self.amplitude()
-        for image, polygon in zip(images, polygons, strict=True):
-            orig_bounds = polygon.bounds
-
-            new_polygon = self._apply_arch_poly(
-                polygon, amplitude, domain_dir, disp_dir, domain_min, domain_max
-            )
-
+        new_polygons = self._apply_arch_polygons(
+            polygons, amplitude, domain_dir, disp_dir, domain_min, domain_max
+        )
+        for image, orig_bounds, new_bounds in zip(
+            images, info.line_bounds, shapely.bounds(new_polygons), strict=True
+        ):
             new_images.append(
                 self._apply_arch_img(
                     image,
@@ -78,10 +77,9 @@ class _DirectionalArchWarp(ParagraphTransform):
                     domain_min,
                     domain_max,
                     orig_bounds,
-                    new_polygon.bounds,
+                    new_bounds,
                 )
             )
-            new_polygons.append(new_polygon)
 
         return new_images, new_polygons
 
@@ -109,27 +107,22 @@ class _DirectionalArchWarp(ParagraphTransform):
 
     @staticmethod
     def _displacement(x_norm: np.ndarray, amplitude: float) -> np.ndarray:
-        abs_amp = abs(amplitude)
-
+        np.square(x_norm, out=x_norm)
         if amplitude >= 0:
-            # bow toward +displacement_dir: middle of the domain range
-            # moves furthest, the ends dont move.
-            return abs_amp * (1.0 - x_norm**2)
-        else:
-            # bow toward -displacement_dir: ends move furthest, the
-            # middle of the domain does not move.
-            return abs_amp * (x_norm**2)
+            np.subtract(1.0, x_norm, out=x_norm)
+        np.multiply(abs(amplitude), x_norm, out=x_norm)
+        return x_norm
 
-    def _apply_arch_poly(
+    def _apply_arch_polygons(
         self,
-        poly: Polygon,
+        polygons: Sequence[Polygon],
         amplitude: float,
         domain_dir: np.ndarray,
         disp_dir: np.ndarray,
         domain_min: float,
         domain_max: float,
-    ) -> Polygon:
-        densified_poly = shapely.segmentize(poly, self.segmentation_thinness)
+    ) -> list[Polygon]:
+        densified = shapely.segmentize(polygons, self.segmentation_thinness)
         domain_width = domain_max - domain_min
 
         def vectorized_mapping(coords: np.ndarray) -> np.ndarray:
@@ -144,18 +137,14 @@ class _DirectionalArchWarp(ParagraphTransform):
             else:
                 x_norm = (2.0 * u - (domain_max + domain_min)) / domain_width
 
-            displacement = self._displacement(x_norm, amplitude)
-            v_new = v + displacement
+            v += self._displacement(x_norm, amplitude)
 
-            out[:, 0] = u * domain_dir[0] + v_new * disp_dir[0]
-            out[:, 1] = u * domain_dir[1] + v_new * disp_dir[1]
-
-            if coords.shape[1] == 3:
-                out[:, 2] = coords[:, 2]
+            out[:, 0] = u * domain_dir[0] + v * disp_dir[0]
+            out[:, 1] = u * domain_dir[1] + v * disp_dir[1]
 
             return out
 
-        return shapely.transform(densified_poly, vectorized_mapping)
+        return shapely.transform(densified, vectorized_mapping).tolist()
 
     def _apply_arch_img(
         self,
@@ -165,8 +154,8 @@ class _DirectionalArchWarp(ParagraphTransform):
         disp_dir: np.ndarray,
         domain_min: float,
         domain_max: float,
-        orig_bounds: tuple,
-        new_bounds: tuple,
+        orig_bounds: Sequence[float],
+        new_bounds: Sequence[float],
     ) -> np.ndarray:
         """
         Applies the same warp to the line's raster image via cv2.remap.
@@ -190,25 +179,27 @@ class _DirectionalArchWarp(ParagraphTransform):
         if domain_width == 0:
             x_norm = np.zeros_like(u, dtype=np.float32)
         else:
-            x_norm = (2.0 * u - (domain_max + domain_min)) / domain_width
+            x_norm = 2.0 * u
+            x_norm -= domain_max + domain_min
+            x_norm /= domain_width
 
-        displacement = self._displacement(x_norm, amplitude)
-
-        # Inverse mapping: u is unchanged by the warp, v is shifted by
-        # +displacement going forward, so subtract it going backward.
-        u_s = u
-        v_s = v - displacement
-
-        x_s_global = u_s * domain_dir[0] + v_s * disp_dir[0]
-        y_s_global = u_s * domain_dir[1] + v_s * disp_dir[1]
-
-        x_s = (x_s_global - orig_box_x0).astype(np.float32)
-        y_s = (y_s_global - orig_box_y0).astype(np.float32)
+        v -= self._displacement(x_norm, amplitude)
+        scratch = x_norm if x_norm.dtype == u.dtype else np.empty_like(u)
+        coords = np.empty_like(u)
+        maps = []
+        for domain, displacement, origin in zip(
+            domain_dir, disp_dir, (orig_box_x0, orig_box_y0), strict=True
+        ):
+            np.multiply(u, domain, out=coords)
+            np.multiply(v, displacement, out=scratch)
+            coords += scratch
+            coords -= origin
+            maps.append(coords.astype(np.float32))
 
         return cv2.remap(
             image,
-            x_s,
-            y_s,
+            maps[0],
+            maps[1],
             interpolation=cv2.INTER_LINEAR,
             borderMode=cv2.BORDER_CONSTANT,
             borderValue=(0, 0, 0, 0),

@@ -36,11 +36,23 @@ class PageGrain(BackgroundTransform):
             # Keep the same float64 draws and arithmetic, reusing their buffer.
             transformed = grain
             np.add(image, grain, out=transformed)
+        elif image.ndim == 3:
+            result = np.empty(image.shape, dtype=image.dtype)
+            has_alpha = image.shape[2] == 4
+            channels = 3 if has_alpha else image.shape[2]
+            scratch = None if image.dtype == np.float64 else np.empty_like(grain)
+            for channel in range(channels):
+                dest = result[..., channel]
+                values = dest if scratch is None else scratch
+                np.add(image[..., channel], grain, out=values)
+                np.clip(values, low, high, out=values)
+                if scratch is not None:
+                    np.copyto(dest, values, casting="unsafe")
+            if has_alpha:
+                result[..., 3] = image[..., 3]
+            return result
         else:
             transformed = np.empty(image.shape, dtype=np.float64)
             np.add(image, grain[..., None], out=transformed)
         np.clip(transformed, low, high, out=transformed)
-        result = transformed.astype(image.dtype, copy=False)
-        if image.ndim == 3 and image.shape[2] == 4:
-            result[..., 3] = image[..., 3]
-        return result
+        return transformed.astype(image.dtype, copy=False)

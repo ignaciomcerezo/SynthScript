@@ -56,8 +56,8 @@ class _LSUsersManager:
     def __init__(self):
         self.usernames: list[str] | None = None
 
-    def __getitem__(self, index):
-        if self.usernames is None:
+    def __getitem__(self, index: int | None) -> str:
+        if index is None or self.usernames is None:
             return "Offline/Unknown"
         elif index < len(self.usernames):
             return self.usernames[index]
@@ -276,7 +276,10 @@ class LabelStudioInterface(ExternalInterface):
                 ann_id = simplified_ann.id
 
                 results = simplified_ann.result
-                box2text, id2boxres, id2txtres = pair_lines(results)
+                try:
+                    box2text, id2boxres, id2txtres = pair_lines(results)
+                except ValueError as exc:
+                    raise ValueError(f"Task {task_id} {exc}") from exc
 
                 trios = [
                     (
@@ -347,7 +350,11 @@ class LabelStudioInterface(ExternalInterface):
                     page_id=page,
                     stroke=stroke,
                     background=background,
-                    metadata={key: str(value) for key, value in metadata.items()},
+                    metadata={
+                        key: str(value)
+                        for key, value in metadata.items()
+                        if value is not None
+                    },
                 )
                 save_page_xml(
                     ocr_page,

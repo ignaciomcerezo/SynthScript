@@ -10,11 +10,12 @@ from synthscript.transforms.transforms import (
 )
 
 from ._layout_helpers import (
-    center_data,
+    center_in_place,
     median_extention,
     ordered_layout_axes,
+    paragraph_centers,
     paragraph_hulls,
-    translate_polygon_group,
+    translate_polygon_groups,
 )
 
 
@@ -51,16 +52,15 @@ class ParagraphIndentationJitter(PageTransform):
             return image_groups, polygon_groups
 
         hulls = paragraph_hulls(polygon_groups)
-        _, _, orthogonal_direction = ordered_layout_axes(hulls)
+        _, _, orthogonal_direction = ordered_layout_axes(paragraph_centers(hulls))
         reference_width = median_extention(hulls, orthogonal_direction)
 
         offsets = np.zeros(len(hulls), dtype=float)
         for i in range(1, len(hulls)):
-            offsets[i] = offsets[i - 1] + self._relative_step() * reference_width
+            offsets[i] = self._relative_step() * reference_width
+        np.cumsum(offsets, out=offsets)
 
-        offsets = center_data(offsets)
-        new_polygon_groups = [
-            translate_polygon_group(polygons, orthogonal_direction * offset)
-            for polygons, offset in zip(polygon_groups, offsets, strict=True)
-        ]
-        return image_groups, new_polygon_groups
+        center_in_place(offsets)
+        return image_groups, translate_polygon_groups(
+            polygon_groups, orthogonal_direction * offsets[:, None]
+        )

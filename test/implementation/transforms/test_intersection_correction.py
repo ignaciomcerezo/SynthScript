@@ -46,7 +46,6 @@ def test_disabled_risky_transform_skips_correction_and_preserves_rng(monkeypatch
     _, result = pack([(images, list(polygons))])
     assert all(a is b for a, b in zip(polygons, result, strict=True))
     expected_rng = np.random.default_rng(123)
-    expected_rng.random()  # The disabled paragraph transform still draws its trigger.
     assert pack.rng.bit_generator.state == expected_rng.bit_generator.state
 
 

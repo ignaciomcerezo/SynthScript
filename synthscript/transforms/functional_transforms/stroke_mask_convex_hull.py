@@ -23,8 +23,12 @@ class StrokeMaskConvexHull(LineTransform):
         if image.ndim != 3 or image.shape[2] != 4:
             raise ValueError("StrokeMaskConvexHull requires a BGRA stroke crop.")
 
-        ink = (image[..., 0] > 0) & (image[..., 3] > 0)
-        points = cv2.findNonZero(ink.astype(np.uint8))
+        if image.dtype == np.uint8 and image.size:
+            mask = cv2.inRange(image, (1, 0, 0, 1), (255, 255, 255, 255))
+        else:
+            ink = (image[..., 0] > 0) & (image[..., 3] > 0)
+            mask = ink.astype(np.uint8)
+        points = cv2.findNonZero(mask)
         if points is None:
             return image, polygon
         points = points.reshape(-1, 2)
@@ -38,12 +42,11 @@ class StrokeMaskConvexHull(LineTransform):
         )
         hull = cv2.convexHull(corners.reshape(-1, 2)).reshape(-1, 2)
 
-        x_min, y_min = points.min(axis=0)
-        x_max, y_max = points.max(axis=0)
+        x_min, y_min, width, height = cv2.boundingRect(pixel_hull)
         origin_x, origin_y = map(int, polygon.bounds[:2])
         global_hull = hull + np.array([origin_x, origin_y])
 
         return (
-            image[y_min : y_max + 1, x_min : x_max + 1].copy(),
+            image[y_min : y_min + height, x_min : x_min + width].copy(),
             Polygon(global_hull),
         )

@@ -3,9 +3,9 @@ from dataclasses import dataclass
 from typing import Literal
 
 import numpy as np
-from shapely.affinity import translate
 from shapely.geometry import Polygon
 
+from synthscript.shared.geometry_processing import translate_polygon_group
 from synthscript.shared.parameters import (
     Parameter,
 )
@@ -27,15 +27,10 @@ _NOISE2PARAMETERS: dict[_NOISES, list[_PARAMETERS]] = {
 scalar = Parameter | float
 
 
-def _centroid(poly: Polygon) -> tuple[float, float]:
-    return poly.centroid.x, poly.centroid.y
-
-
 @dataclass
 class HorizontalMovement(ParagraphFromLineTransform):
     """
-    Moves (adds noise) to the position of the lines. The noise is only added in the orthogonal
-    direction to the reading axis.
+    Moves the lines in the direction orthogonal to the reading axis.
     """
 
     def __init__(
@@ -54,7 +49,7 @@ class HorizontalMovement(ParagraphFromLineTransform):
         self.slope = Parameter(slope) if slope is not None else None
         self.intercept = Parameter(intercept) if intercept is not None else None
         self.type2map: dict[
-            _NOISES, Callable[[list[Polygon], np.ndarray, np.ndarray], list[Polygon]]
+            _NOISES, Callable[[list[Polygon], LineGroupInfo, np.ndarray], list[Polygon]]
         ] = {
             "linear": self._call_linear_polygons,
             "wave": self._call_wave_polygons,
@@ -75,104 +70,86 @@ class HorizontalMovement(ParagraphFromLineTransform):
             att_value = self.__getattribute__(parameter_name)
             if att_value is None:
                 raise ValueError(
-                    f"Noise type {self.noise_type} requires parameter {parameter_name} to be given a value."
+                    f"Noise type {self.noise_type} requires parameter "
+                    f"{parameter_name} to be given a value."
                 )
 
     def _call_linear_polygons(
         self,
         polygons: list[Polygon],
-        vertical_direction: np.ndarray,
+        info: LineGroupInfo,
         horizontal_direction: np.ndarray,
     ) -> list[Polygon]:
 
-        first = polygons[0]
-        new_polygons = []
+        first = info.centers[0]
+        direction = info.reading_direction
+        offsets = []
         intercept = self.intercept()  # ty: ignore[call-non-callable]
         slope = self.slope()  # ty: ignore[call-non-callable]
-        for polygon in polygons:
-            distance_in_reading_dir = LineGroupInfo.center_to_center_distance(
-                first,
-                polygon,
-                direction=vertical_direction,
-                direction_is_normalized=True,
-            )
+        for center in info.centers:
+            distance_in_reading_dir = abs(np.dot(center - first, direction))
             delta = intercept + slope * distance_in_reading_dir
-            v = delta * horizontal_direction
-            new_polygons.append(translate(polygon, v[0], v[1]))
+            offsets.append(delta * horizontal_direction)
 
-        return new_polygons
+        return translate_polygon_group(polygons, np.asarray(offsets))
 
     def _call_wave_polygons(
         self,
         polygons: list[Polygon],
-        vertical_direction: np.ndarray,
+        info: LineGroupInfo,
         horizontal_direction: np.ndarray,
     ) -> list[Polygon]:
 
-        first = polygons[0]
-        new_polygons = []
-        for polygon in polygons:
-            distance_in_reading_dir = LineGroupInfo.center_to_center_distance(
-                first,
-                polygon,
-                direction=vertical_direction,
-                direction_is_normalized=True,
-            )
+        first = info.centers[0]
+        direction = info.reading_direction
+        offsets = []
+        for center in info.centers:
+            distance_in_reading_dir = abs(np.dot(center - first, direction))
 
             delta = self.amplitude() * np.cos(  # ty: ignore[call-non-callable]
-                2
-                * np.pi
-                * distance_in_reading_dir
-                / self.period()  # ty: ignore[call-non-callable]
+                2 * np.pi * distance_in_reading_dir / self.period()  # ty: ignore[call-non-callable]
             )
-            v = delta * horizontal_direction
+            offsets.append(delta * horizontal_direction)
 
-            new_polygons.append(translate(polygon, v[0], v[1]))
-
-        return new_polygons
+        return translate_polygon_group(polygons, np.asarray(offsets))
 
     def _call_zigzag_polygons(
         self,
         polygons: list[Polygon],
-        vertical_direction: np.ndarray,
+        info: LineGroupInfo,
         horizontal_direction: np.ndarray,
     ) -> list[Polygon]:
-        _, y0 = _centroid(polygons[0])
+        offsets = []
 
-        new_polygons = []
-
-        for i, polygon in enumerate(polygons):
+        for i in range(len(polygons)):
             amplitude = self.amplitude()  # ty: ignore[call-non-callable]
 
             delta = amplitude if i % 2 == 0 else -amplitude
 
-            v = horizontal_direction * delta
+            offsets.append(horizontal_direction * delta)
 
-            new_polygons.append(translate(polygon, xoff=v[0], yoff=v[1]))
-
-        return new_polygons
+        return translate_polygon_group(polygons, np.asarray(offsets))
 
     def _call_random_polygons(
         self,
         polygons: list[Polygon],
-        vertical_direction: np.ndarray,
+        info: LineGroupInfo,
         horizontal_direction: np.ndarray,
     ) -> list[Polygon]:
 
-        new_polygons = []
-        for i, polygon in enumerate(polygons):
-            v = horizontal_direction * self.amplitude()  # ty: ignore[call-non-callable]
-            new_polygons.append(translate(polygon, xoff=v[0], yoff=v[1]))
-
-        return new_polygons
+        offsets = [
+            horizontal_direction * self.amplitude()  # ty: ignore[call-non-callable]
+            for _ in polygons
+        ]
+        return translate_polygon_group(polygons, np.asarray(offsets))
 
     def __call__(
         self,
         line_equivalent_group: line_group_equivalent_type,
     ) -> tuple[list[np.ndarray], list[Polygon]]:
         images, polygons = self._extract_polygons_and_images(line_equivalent_group)
-        v = LineGroupInfo.from_polygons(polygons).reading_direction
-        horizontal_direciton = np.array([[0, -1], [1, 0]]) @ v
-        polygons = self.type2map[self.noise_type](polygons, v, horizontal_direciton)
+        info = LineGroupInfo.from_polygons(polygons)
+        horizontal_direction = np.array([[0, -1], [1, 0]]) @ info.reading_direction
+        polygons = self.type2map[self.noise_type](polygons, info, horizontal_direction)
 
         return images, polygons

@@ -6,7 +6,7 @@ from shapely import Polygon
 from shapely.geometry import MultiPolygon
 
 from synthscript.ocr_units import OCRLine, OCRParagraph
-from synthscript.shared.geometry_processing import calculate_reading_angle
+from synthscript.shared.geometry_processing import calculate_reading_angles
 from synthscript.shared.parameters import Vector2D
 
 
@@ -22,20 +22,26 @@ class LineGroupInfo:
         if not line_group:
             raise ValueError("Empty line group.")
 
+        polygons = [line.polygon for line in line_group]
         self.line_bounds: list[tuple[float, float, float, float]] = [
-            line.polygon.bounds for line in line_group
+            tuple(row) for row in shapely.bounds(polygons).tolist()
         ]
         self.centers: list[Vector2D] = [
             np.array([(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]) for b in self.line_bounds
         ]
         self.rotations = [line.rotation for line in line_group]
 
-        total_area = sum(box.polygon.area for box in line_group)
+        areas = shapely.area(polygons).tolist()
+        total_area = sum(areas)
 
         self.avg_rotation = (
             0.0
             if not total_area
-            else sum(box.rotation * box.polygon.area for box in line_group) / total_area
+            else sum(
+                rotation * area
+                for rotation, area in zip(self.rotations, areas, strict=True)
+            )
+            / total_area
         )
 
         self.union_bounds = (
@@ -127,35 +133,32 @@ class LineGroupInfo:
                 "Cannot get geometric information from an empty sequence of polygons."
             )
         instance = object.__new__(cls)
-        instance.line_bounds = [polygon.bounds for polygon in polygons]
+        instance.line_bounds = [tuple(row) for row in shapely.bounds(polygons).tolist()]
 
         instance.centers = [
             np.array([(b[0] + b[2]) / 2, (b[1] + b[3]) / 2])
             for b in instance.line_bounds
         ]
 
-        instance.rotations = [calculate_reading_angle(poly) for poly in polygons]
-        total_area = sum(polygon.area for polygon in polygons)
+        instance.rotations = calculate_reading_angles(polygons)
+        areas = shapely.area(polygons).tolist()
+        total_area = sum(areas)
         instance.avg_rotation = (
             0.0
             if total_area == 0
             else sum(
-                rotation * polygon.area
-                for rotation, polygon in zip(instance.rotations, polygons, strict=True)
+                rotation * area
+                for rotation, area in zip(instance.rotations, areas, strict=True)
             )
             / total_area
         )
 
-        if not instance.line_bounds:
-            instance.union_bounds = (0.0, 0.0, 0.0, 0.0)
-            instance.center = (0.0, 0.0)
-        else:
-            min_x = min(b[0] for b in instance.line_bounds)
-            min_y = min(b[1] for b in instance.line_bounds)
-            max_x = max(b[2] for b in instance.line_bounds)
-            max_y = max(b[3] for b in instance.line_bounds)
-            instance.union_bounds = (min_x, min_y, max_x, max_y)
-            instance.center = ((min_x + max_x) / 2.0, (min_y + max_y) / 2.0)
+        instance.union_bounds = (
+            min(b[0] for b in instance.line_bounds),
+            min(b[1] for b in instance.line_bounds),
+            max(b[2] for b in instance.line_bounds),
+            max(b[3] for b in instance.line_bounds),
+        )
 
         instance.center = (
             (instance.x0 + instance.xf) / 2,
@@ -204,8 +207,7 @@ class LineGroupInfo:
         if not np.all(np.isfinite(centers)):
             return default_direction
 
-        unique_centers = np.unique(centers, axis=0)
-        if len(unique_centers) < 2:
+        if not np.any(centers != centers[0]):
             return default_direction
 
         projections_by_index = centers @ reading_dir
@@ -291,4 +293,5 @@ class LineGroupInfo:
 
     @staticmethod
     def poly_center(polygon: Polygon | MultiPolygon) -> Vector2D:
-        return np.array((sum(polygon.bounds[::2]) / 2, sum(polygon.bounds[1::2]) / 2))
+        bounds = polygon.bounds
+        return np.array((sum(bounds[::2]) / 2, sum(bounds[1::2]) / 2))

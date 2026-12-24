@@ -24,6 +24,19 @@ def to_grayscale(image: np.ndarray) -> np.ndarray:
     )
 
 
+def resize_stroke(
+    image: np.ndarray, width: int, height: int, *, interpolation: int
+) -> np.ndarray:
+    if (
+        image.dtype == np.uint8
+        and image.size
+        and image.shape[:2] == (height, width)
+        and (image.ndim == 2 or (image.ndim == 3 and image.shape[2] == 4))
+    ):
+        return image.copy()
+    return cv2.resize(image, (width, height), interpolation=interpolation)
+
+
 def _resize_by_longest_side(img_array: np.ndarray, M: int) -> np.ndarray:
     height, width = img_array.shape[:2]
     scale_factor = M / max(height, width)
@@ -279,7 +292,7 @@ def separate_background_and_stroke(
     median_blur_preprocess: bool = False,
 ) -> tuple[np.ndarray, np.ndarray]:
     """
-    Separates a black and white page image or scan into its stroke and background components.
+    Separates a black and white image or scan into stroke and background components.
     """
     image = to_grayscale(image)
 

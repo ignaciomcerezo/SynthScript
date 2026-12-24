@@ -1,4 +1,5 @@
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from itertools import chain
 from types import MappingProxyType
 
 import numpy as np
@@ -43,7 +44,7 @@ class OCRTransformPack:
     @property
     def transforms(self) -> tuple[OCRTransform, ...]:
         """Configured transforms in stage order, without exposing mutable lists."""
-        return tuple(transform for stage in self.stages.values() for transform in stage)
+        return tuple(self._all_transforms())
 
     @property
     def rng(self) -> np.random.Generator:
@@ -56,11 +57,11 @@ class OCRTransformPack:
             if isinstance(value, np.random.Generator)
             else np.random.default_rng(value)
         )
-        for transform in self._all_transforms():
+        for transform in tuple(self._all_transforms()):
             transform.rng = self._rng
 
-    def _all_transforms(self) -> list[OCRTransform]:
-        return [*self._line, *self._paragraph, *self._page]
+    def _all_transforms(self) -> Iterator[OCRTransform]:
+        return chain(self._line, self._paragraph, self._page)
 
     @property
     def is_identity(self) -> bool:
@@ -107,15 +108,16 @@ class OCRTransformPack:
             images, polygons = paragraph_eq_list[i]
 
             # Process each line
-            for j in range(len(images)):
-                cur_image = images[j]
-                cur_polygon = polygons[j]
-                for transform in self._line:
-                    if transform.should_apply():
-                        cur_image, cur_polygon = transform(cur_image, cur_polygon)
-                        needs_correction |= transform.may_cause_intersections
-                images[j] = cur_image
-                polygons[j] = cur_polygon
+            if self._line or len(images) > len(polygons):
+                for j in range(len(images)):
+                    cur_image = images[j]
+                    cur_polygon = polygons[j]
+                    for transform in self._line:
+                        if transform.should_apply():
+                            cur_image, cur_polygon = transform(cur_image, cur_polygon)
+                            needs_correction |= transform.may_cause_intersections
+                    images[j] = cur_image
+                    polygons[j] = cur_polygon
 
             current_paragraph = (images, polygons)
 
@@ -135,21 +137,15 @@ class OCRTransformPack:
                 )
                 needs_correction |= transform.may_cause_intersections
 
-        polys_by_par = [
-            tuple_images_polygons[1] for tuple_images_polygons in paragraph_eq_list
-        ]
-
         if self.avoid_intersections and needs_correction:
-            for (
-                i,
-                par_polys,
-            ) in enumerate(polys_by_par):
-                polys_by_par[i] = avoid_line_intersections(par_polys)
-
+            polys_by_par = [
+                avoid_line_intersections(polygons) for _, polygons in paragraph_eq_list
+            ]
             if len(polys_by_par) > 1:
                 polys_by_par = avoid_paragraph_intersections(polys_by_par)
-
-        polygons = [polygon for group in polys_by_par for polygon in group]
+            polygons = [polygon for group in polys_by_par for polygon in group]
+        else:
+            polygons = [polygon for _, group in paragraph_eq_list for polygon in group]
         crops = [crop for images, _ in paragraph_eq_list for crop in images]
 
         return crops, polygons

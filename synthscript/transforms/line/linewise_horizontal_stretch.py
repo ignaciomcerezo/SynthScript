@@ -3,6 +3,7 @@ import numpy as np
 from shapely.affinity import scale
 from shapely.geometry import Polygon
 
+from synthscript.shared.image_processing import resize_stroke
 from synthscript.shared.parameters import Parameter
 from synthscript.transforms.transforms import LineTransform
 
@@ -22,11 +23,8 @@ class LinewiseHorizontalStretch(LineTransform):
         instanciated_scale_factor = self.scale_factor()
         height, width = image.shape[:2]
         new_width = max(1, round(width * abs(instanciated_scale_factor)))
-        image = image
-        stretched_image = cv2.resize(
-            image,
-            (new_width, height),
-            interpolation=cv2.INTER_LINEAR,
+        stretched_image = resize_stroke(
+            image, new_width, height, interpolation=cv2.INTER_LINEAR
         )
 
         min_x, min_y, max_x, max_y = polygon.bounds

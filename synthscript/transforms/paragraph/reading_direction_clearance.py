@@ -1,7 +1,7 @@
 import numpy as np
-from shapely.affinity import translate
 from shapely.geometry import Polygon
 
+from synthscript.shared.geometry_processing import translate_polygon_group
 from synthscript.shared.parameters import Parameter
 from synthscript.transforms.geometric_helpers.line_group_info import LineGroupInfo
 from synthscript.transforms.transforms import (
@@ -33,8 +33,11 @@ class ReadingDirectionClearance(ParagraphTransform):
         line_equivalent_group: line_group_equivalent_type,
     ) -> tuple[list[np.ndarray], list[Polygon]]:
         images, polygons = self._extract_polygons_and_images(line_equivalent_group)
-        if len(polygons) < 2:
+        count = len(polygons)
+        if count < 2:
             raise ValueError("Paragraph too small")
+        if len(images) != count:
+            raise ValueError("The number of crops must match the number of polygons.")
 
         info = LineGroupInfo.from_polygons(polygons)
 
@@ -42,35 +45,21 @@ class ReadingDirectionClearance(ParagraphTransform):
             info.reading_direction
         )
 
-        size_in_reading_direction = LineGroupInfo.center_to_center_distance(
-            polygons[0],
-            polygons[-1],
-            direction=reading_direction_norm,
-            direction_is_normalized=True,
+        size_in_reading_direction = abs(
+            np.dot(info.centers[-1] - info.centers[0], reading_direction_norm)
         )
 
-        Delta = size_in_reading_direction * self._relative()
+        total_displacement = size_in_reading_direction * self._relative()
+        displacements = np.arange(count, dtype=float)
+        steps = displacements[1:]
+        if self.noise:
+            steps += self.rng.random(count - 1)
+            steps -= 2
+        else:
+            steps -= 1
+        steps *= total_displacement / (count - 1)
+        displacements[0] = -total_displacement / 2
+        steps += displacements[0]
 
-        delta_i = Delta / (len(polygons) - 1)
-
-        new_images = []
-        new_polygons = []
-
-        for k, (image, polygon) in enumerate(zip(images, polygons, strict=True)):
-            # -Delta moves upwards, as topmost vertex has the most negative y coordinate
-
-            if k:
-                perturbation = 1 if not self.noise else self.rng.random()
-                displacement_norm = -Delta / 2 + delta_i * (k + perturbation - 2)
-            else:
-                displacement_norm = -Delta / 2
-
-            displacement_vector = reading_direction_norm * displacement_norm
-            new_polygons.append(
-                translate(
-                    polygon, xoff=displacement_vector[0], yoff=displacement_vector[1]
-                )
-            )
-            new_images.append(image)
-
-        return new_images, new_polygons
+        offsets = reading_direction_norm * displacements[:, None]
+        return images, translate_polygon_group(polygons, offsets)

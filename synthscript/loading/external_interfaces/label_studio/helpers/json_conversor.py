@@ -71,9 +71,6 @@ def pair_lines(
             seen_boxes.add(box_id)
             seen_fragments.add(txt_id)
 
-            boxres = id2boxres[box_id]
-            txtres = id2txtres[txt_id]
-
             box2text[box_id] = txt_id
 
     return box2text, id2boxres, id2txtres
@@ -97,11 +94,15 @@ def extract_bounds(
     h = result.value.height
     rotation = result.value.rotation
 
-    ow = result.original_width
-    oh = result.original_height
-
     if rotation == 0:
         return [(x, y), (x + w, y), (x + w, y + h), (x, y + h)]
+
+    ow = result.original_width
+    oh = result.original_height
+    if ow is None or oh is None or ow <= 0 or oh <= 0:
+        raise ValueError(
+            f"Rotated rectangle {result.id!r} needs positive image dimensions."
+        )
 
     x_px, y_px = x / 100.0 * ow, y / 100.0 * oh
     w_px, h_px = w / 100.0 * ow, h / 100.0 * oh

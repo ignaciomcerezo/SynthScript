@@ -2,7 +2,7 @@ from typing import Annotated, Any
 
 from pydantic import BaseModel, Field
 
-from synthscript.loading.external_interfaces.label_studio.ls_typed_dicts.results import (
+from .results import (
     PolygonResult,
     RectangleResult,
     RelationResult,
@@ -24,57 +24,61 @@ ResultItemNotRelation = (
 )
 
 
-class RawAnnotation(BaseModel):
+class _AnnotationFields(BaseModel):
     id: int
-    completed_by: int
-    result: list[ResultItem]
-    result_count: int
-    was_cancelled: bool
-    ground_truth: bool
-    created_at: str
-    updated_at: str
-    lead_time: float
-    unique_id: str
-    bulk_created: bool
-    task: int
-    project: int
-    updated_by: int
+    completed_by: int | None = None
+    result_count: int | None = None
+    was_cancelled: bool | None = None
+    ground_truth: bool | None = None
+    created_at: str | None = None
+    updated_at: str | None = None
+    lead_time: float | None = None
+    unique_id: str | None = None
+    bulk_created: bool | None = None
+    task: int | None = None
+    project: int | None = None
+    updated_by: int | None = None
 
-    # Optional fields based on trace
     draft_created_at: str | None = None
     import_id: int | None = None
-    last_action: Any | None = None
-    last_created_by: Any | None = None
+    last_action: Any = None
+    last_created_by: Any = None
     parent_annotation: int | None = None
-    parent_prediction: Any | None = None
-    prediction: dict = {}
+    parent_prediction: Any = None
+    prediction: dict | None = Field(default_factory=dict)
+
+
+class RawAnnotation(_AnnotationFields):
+    result: list[ResultItem]
 
 
 class TaskData(BaseModel):
     image_url: str
-    transcription: str
+    transcription: str | None = None
 
 
-class LabelStudioTask(BaseModel):
+class _TaskFields(BaseModel):
     id: int
-    inner_id: int
-    file_upload: str
-    created_at: str
-    updated_at: str
-    project: int
-    updated_by: int
-
     data: TaskData
+    inner_id: int | None = None
+    file_upload: str | None = None
+    created_at: str | None = None
+    updated_at: str | None = None
+    project: int | None = None
+    updated_by: int | None = None
+    drafts: list[Any] | None = None
+    predictions: list[Any] | None = None
+    meta: dict | None = None
+
+    total_annotations: int | None = None
+    cancelled_annotations: int | None = None
+    total_predictions: int | None = None
+
+    comment_authors: list[Any] | None = None
+    comment_count: int | None = None
+    unresolved_comment_count: int | None = None
+    last_comment_updated_at: Any = None
+
+
+class LabelStudioTask(_TaskFields):
     annotations: list[RawAnnotation]
-    drafts: list[Any]
-    predictions: list[Any]
-    meta: dict
-
-    total_annotations: int
-    cancelled_annotations: int
-    total_predictions: int
-
-    comment_authors: list[Any]
-    comment_count: int
-    unresolved_comment_count: int
-    last_comment_updated_at: Any | None = None

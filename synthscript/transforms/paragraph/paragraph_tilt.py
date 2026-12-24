@@ -2,10 +2,10 @@ from typing import Literal
 
 import cv2
 import numpy as np
-from shapely import bounds
+import shapely
 from shapely.geometry import Polygon
 
-from synthscript.shared.geometry_processing import calculate_reading_angle
+from synthscript.shared.geometry_processing import calculate_reading_angles
 from synthscript.shared.parameters import Parameter
 from synthscript.transforms.geometric_helpers.line_group_info import (
     LineGroupInfo,
@@ -38,27 +38,31 @@ class ParagraphTilt(ParagraphTransform):
         line_equivalent_group: line_group_equivalent_type,
     ) -> tuple[list[np.ndarray], list[Polygon]]:
         images, polygons = self._extract_polygons_and_images(line_equivalent_group)
-        images = list(images)
-        polygons = list(polygons)
-
         if not polygons:
-            return images, polygons
+            return images, list(polygons)
 
-        all_coords = np.vstack([p.exterior.coords[:-1] for p in polygons]).astype(
-            np.float32
+        all_coords = np.concatenate(
+            [np.asarray(p.exterior.coords)[:-1] for p in polygons], dtype=np.float32
         )
         rect = cv2.minAreaRect(all_coords)
         (cx, cy), _, _ = rect
         center = np.array([cx, cy], dtype=np.float64)
         points = cv2.boxPoints(rect).astype(np.float64)
 
-        rectangles = bounds(polygons)
+        rectangles = shapely.bounds(polygons)
         centers = list((rectangles[:, :2] + rectangles[:, 2:]) / 2.0)
-        total_area = sum(p.area for p in polygons)
+        areas = shapely.area(polygons).tolist()
+        total_area = sum(areas)
         avg_rotation = (
             0.0
             if total_area == 0
-            else sum(calculate_reading_angle(p) * p.area for p in polygons) / total_area
+            else sum(
+                angle * area
+                for angle, area in zip(
+                    calculate_reading_angles(polygons), areas, strict=True
+                )
+            )
+            / total_area
         )
 
         reading_direction = np.asarray(
@@ -111,41 +115,43 @@ class ParagraphTilt(ParagraphTransform):
         dst_points = np.array([a_moved, b_moved, c_moved, d_moved], dtype=np.float32)
 
         H_global = cv2.getPerspectiveTransform(src_points, dst_points).astype(
-            np.float64
+            np.float64, copy=False
         )
 
-        for i, (image, polygon) in enumerate(zip(images, polygons, strict=True)):
-            orig_bounds = polygon.bounds
+        if (
+            len(polygons) > 1
+            and np.all(shapely.get_coordinate_dimension(polygons) == 2)
+            and not shapely.is_empty(polygons).any()
+        ):
 
-            transformed_polygon = self._transform_polygon(polygon, H_global)
-            polygons[i] = transformed_polygon
+            def transform(coords: np.ndarray) -> np.ndarray:
+                return cv2.perspectiveTransform(
+                    coords.reshape(-1, 1, 2), H_global
+                ).reshape(-1, 2)
 
-            trans_bounds = transformed_polygon.bounds
+            polygons = shapely.transform(polygons, transform).tolist()
+        else:
+            polygons = [
+                self._transform_polygon(polygon, H_global) for polygon in polygons
+            ]
+
+        T_dst_inv = np.eye(3)
+        T_src = np.eye(3)
+        H_intermediate = np.empty_like(H_global)
+        H_local = np.empty_like(H_global)
+        for i, (image, orig_bounds, trans_bounds) in enumerate(
+            zip(images, rectangles, shapely.bounds(polygons), strict=True)
+        ):
             orig_minx, orig_miny, _, _ = orig_bounds
             trans_minx, trans_miny, trans_maxx, trans_maxy = trans_bounds
 
             new_width = max(1, int(np.ceil(trans_maxx - trans_minx)))
             new_height = max(1, int(np.ceil(trans_maxy - trans_miny)))
 
-            T_dst_inv = np.array(
-                [
-                    [1.0, 0.0, -trans_minx],
-                    [0.0, 1.0, -trans_miny],
-                    [0.0, 0.0, 1.0],
-                ],
-                dtype=np.float64,
-            )
-
-            T_src = np.array(
-                [
-                    [1.0, 0.0, orig_minx],
-                    [0.0, 1.0, orig_miny],
-                    [0.0, 0.0, 1.0],
-                ],
-                dtype=np.float64,
-            )
-
-            H_local = T_dst_inv @ H_global @ T_src
+            T_dst_inv[:2, 2] = (-trans_minx, -trans_miny)
+            T_src[:2, 2] = (orig_minx, orig_miny)
+            np.matmul(T_dst_inv, H_global, out=H_intermediate)
+            np.matmul(H_intermediate, T_src, out=H_local)
 
             warped_image = cv2.warpPerspective(
                 image,

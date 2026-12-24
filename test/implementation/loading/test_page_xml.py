@@ -11,11 +11,7 @@ from lxml import etree  # ty: ignore[unresolved-import]
 import synthscript.loading.page_loader as page_loader_module
 import synthscript.loading.page_xml.parser as page_xml_parser
 from synthscript.loading.external_interfaces import LabelStudioInterface
-from synthscript.loading.external_interfaces.label_studio.ls_typed_dicts import (
-    RectangleResult,
-    RelationResult,
-    SimplifiedTextCorrectionResult,
-)
+from synthscript.loading.external_interfaces.label_studio.helpers import simplify_export
 from synthscript.loading.page_loader import load_pages
 from synthscript.loading.page_xml import (
     PageXMLValidationError,
@@ -449,115 +445,78 @@ def test_load_page_xml_reads_raw_png_dimensions_without_decoding(
     assert set(decoded_paths) == {stroke_path, background_path}
 
 
+@pytest.mark.parametrize("timing", [{}, {"lead_time": None}, {"lead_time": 3.5}])
 def test_label_studio_writes_page_with_inferred_reading_order(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    timing: dict[str, float | None],
 ) -> None:
     paths = PathBundle(tmp_path)
     _write_images(paths)
-    rectangle = RectangleResult.model_validate(
-        {
-            "id": "box id",
-            "to_name": "image",
-            "type": "rectanglelabels",
-            "origin": "manual",
-            "from_name": "img_regions",
-            "original_width": 120,
-            "original_height": 80,
-            "image_rotation": 0,
-            "value": {
-                "x": 10,
-                "y": 10,
-                "width": 80,
-                "height": 10,
-                "rotation": 10,
-                "rectanglelabels": ["line"],
+    task = {
+        "id": 77,
+        "data": {"image_url": "123.png", "transcription": "the lower line"},
+        "file_upload": None,
+        "annotations": [
+            {
+                "id": 9,
+                "completed_by": 1,
+                "updated_by": None,
+                "result": [
+                    {
+                        "id": "lower box",
+                        "type": "rectanglelabels",
+                        "value": {
+                            "x": 10,
+                            "y": 30,
+                            "width": 80,
+                            "height": 10,
+                            "rotation": 0,
+                        },
+                    },
+                    {
+                        "id": "lower text",
+                        "type": "hypertextlabels",
+                        "value": {"start": 4, "end": 9},
+                    },
+                    {"from_id": "lower box", "to_id": "lower text", "type": "relation"},
+                    {
+                        "id": "box id",
+                        "type": "rectanglelabels",
+                        "original_width": 120,
+                        "original_height": 80,
+                        "value": {
+                            "x": 10,
+                            "y": 10,
+                            "width": 80,
+                            "height": 10,
+                            "rotation": 10,
+                        },
+                    },
+                    {
+                        "id": "text id",
+                        "type": "textarea",
+                        "from_name": "renamed_correction",
+                        "value": {"text": "$x & y$"},
+                    },
+                    {"from_id": "box id", "to_id": "text id", "type": "relation"},
+                    {"id": "empty text", "type": "textarea", "value": {"text": None}},
+                    {"from_id": "box id", "to_id": "empty text", "type": "relation"},
+                ],
+                "ground_truth": True,
+                "created_at": "2026-01-01T00:00:00Z",
+                **timing,
             },
-        }
-    )
-    transcription = SimplifiedTextCorrectionResult.model_validate(
-        {
-            "id": "text id",
-            "to_name": "image",
-            "type": "textarea",
-            "origin": "manual",
-            "from_name": "correction",
-            "value": {"text": [r"$x & y$"]},
-        }
-    )
-    relation = RelationResult.model_validate(
-        {
-            "from_id": "box id",
-            "to_id": "text id",
-            "type": "relation",
-            "direction": "right",
-        }
-    )
-    lower_rectangle = RectangleResult.model_validate(
-        {
-            "id": "lower box",
-            "to_name": "image",
-            "type": "rectanglelabels",
-            "origin": "manual",
-            "from_name": "img_regions",
-            "original_width": 120,
-            "original_height": 80,
-            "image_rotation": 0,
-            "value": {
-                "x": 10,
-                "y": 30,
-                "width": 80,
-                "height": 10,
-                "rotation": 0,
-                "rectanglelabels": ["line"],
-            },
-        }
-    )
-    lower_transcription = SimplifiedTextCorrectionResult.model_validate(
-        {
-            "id": "lower text",
-            "to_name": "image",
-            "type": "textarea",
-            "origin": "manual",
-            "from_name": "correction",
-            "value": {"text": ["lower"]},
-        }
-    )
-    lower_relation = RelationResult.model_validate(
-        {
-            "from_id": "lower box",
-            "to_id": "lower text",
-            "type": "relation",
-            "direction": "right",
-        }
-    )
-    annotation = SimpleNamespace(
-        completed_by=1,
-        updated_by=1,
-        id=9,
-        result=[
-            lower_rectangle,
-            lower_transcription,
-            lower_relation,
-            rectangle,
-            transcription,
-            relation,
         ],
-        project=4,
-        unique_id="annotation-9",
-        ground_truth=True,
-        created_at="2026-01-01T00:00:00Z",
-        updated_at="2026-01-02T00:00:00Z",
-        lead_time=3.5,
-    )
-    task = SimpleNamespace(
-        id=77,
-        data=SimpleNamespace(image_url="123.png"),
-        annotations=[annotation],
-    )
+    }
     interface = LabelStudioInterface("https://example.invalid", "token")
+    interface.users().update_usernames(["admin", "annotator"])
     monkeypatch.setattr(interface, "annotations_are_up_to_date", lambda *args: False)
-    monkeypatch.setattr(interface, "fetch_simplified_tasks", lambda: [task])
+    monkeypatch.setattr(
+        interface,
+        "fetch_simplified_tasks",
+        lambda: simplify_export.simplify_tasks([task]),
+    )
 
     interface.setup(paths)
 
@@ -585,6 +544,11 @@ def test_label_studio_writes_page_with_inferred_reading_order(
     ]
     assert loaded.full_transcription == "$x & y$\nlower"
     assert loaded.metadata["label_studio.task_id"] == "77"
+    assert loaded.metadata["label_studio.completer"] == "annotator"
+    if timing.get("lead_time") is None:
+        assert "label_studio.lead_time" not in loaded.metadata
+    else:
+        assert loaded.metadata["label_studio.lead_time"] == "3.5"
     assert loaded.lines["box id-text id"].polygon.bounds == pytest.approx(
         (11, 8, 107, 33)
     )
