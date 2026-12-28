@@ -219,7 +219,8 @@ class CollageArtist:
             y0,
             yf,
             can_crop=self.tight_layout,
-            copy=True,
+            copy=True,  # we MUST give it a copy, which is specially true
+            # when using image sharing between workers
         )
 
         if self.pure_image_transform is not None:
