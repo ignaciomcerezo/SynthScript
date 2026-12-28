@@ -47,7 +47,15 @@ if TYPE_CHECKING:
 
 
 def _make_client(*, url: str, api_key: str) -> Client:
-    from label_studio_sdk import Client
+    try:
+        from label_studio_sdk import Client
+    except ModuleNotFoundError as exc:
+        if exc.name != "label_studio_sdk":
+            raise
+        raise ImportError(
+            "Online Label Studio operations need label-studio-sdk."
+            " Install it with pip install synthscript[label-studio]"
+        ) from exc
 
     return Client(url=url, api_key=api_key)
 
@@ -72,7 +80,8 @@ class _LSUsersManager:
 
 
 class LabelStudioInterface(ExternalInterface):
-    """Manages Label Studio integration by pulling remote tasks and
+    """
+    Manages Label Studio integration by pulling remote tasks and
     transforming them directly into serialized dataset artifacts.
     """
 
@@ -134,6 +143,9 @@ class LabelStudioInterface(ExternalInterface):
             client.check_connection()
             print("LSI Connection successful.")
             return True
+        except ImportError as exc:
+            print(f"LSI Connection unsuccessful: {exc}")
+            return False
         except Exception:
             print("LSI Connection unsuccessful.")
             return False
@@ -216,7 +228,7 @@ class LabelStudioInterface(ExternalInterface):
         ls_client = _make_client(url=self.url, api_key=self.token)
         project = ls_client.get_project(id=self.project_id)
 
-        self._update_usernames()
+        self._update_usernames(ls_client)
         print("Downloading and simplifying tasks from Label Studio...")
         raw_tasks_data = project.export_tasks()
         raw_tasks_data.sort(
