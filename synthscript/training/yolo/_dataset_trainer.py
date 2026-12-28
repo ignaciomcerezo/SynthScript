@@ -1,6 +1,7 @@
 from typing import Any, Literal
 
 from synthscript.datasets.segmentation import SegmentationDataset
+from synthscript.training.yolo.helpers import synthetic_image_name
 
 
 class DatasetTrainerMixin:
@@ -29,6 +30,8 @@ class DatasetTrainerMixin:
                 "SegmentationDataset instances before calling .train()."
             )
         self._prepare_dataset(dataset)
+        # Ultralytics resolves the validation label root before loading any samples.
+        dataset.im_files = [synthetic_image_name(i) for i in range(len(dataset))]
         return dataset
 
     def _prepare_dataset(self, dataset: SegmentationDataset) -> None:

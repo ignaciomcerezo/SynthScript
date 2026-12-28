@@ -2,6 +2,10 @@ import cv2
 import numpy as np
 
 
+def synthetic_image_name(index: int) -> str:
+    return f"synthetic_{index}.jpg"
+
+
 def letterbox(
     img: np.ndarray, size: int, color: tuple[int, int, int] = (114, 114, 114)
 ) -> tuple[np.ndarray, float, tuple[int, int]]:

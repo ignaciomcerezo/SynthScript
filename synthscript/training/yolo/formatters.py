@@ -12,7 +12,7 @@ from ultralytics.utils.ops import (  # ty: ignore[unresolved-import]
 
 from synthscript.datasets.segmentation.formatters import _polygon_to_mask
 from synthscript.shared.geometry_processing import affine_polygon_group
-from synthscript.training.yolo.helpers import letterbox
+from synthscript.training.yolo.helpers import letterbox, synthetic_image_name
 
 
 class _YOLOFormatter:
@@ -32,7 +32,7 @@ class _YOLOFormatter:
 
         sample = {
             "img": torch.from_numpy(canvas).unsqueeze(0),
-            "im_file": f"synthetic_{index}.jpg",
+            "im_file": synthetic_image_name(index),
             "ori_shape": (h0, w0),
             "resized_shape": (self.imgsz, self.imgsz),
             "ratio_pad": ((r, r), pad),
