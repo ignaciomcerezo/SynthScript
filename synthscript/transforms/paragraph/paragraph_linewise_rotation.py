@@ -7,6 +7,7 @@ from shapely import bounds
 from shapely.geometry import Polygon
 
 from synthscript.shared.geometry_processing import affine_polygon_group
+from synthscript.shared.image_processing import transform_stroke_channels
 from synthscript.shared.parameters import Parameter
 from synthscript.transforms.transforms import (
     ParagraphTransform,
@@ -103,12 +104,13 @@ def _rotate_lines(
         ty = s * (orig_x0 - cx) + c * (orig_y0 - cy) + cy - new_y0
 
         affine_matrix[:, 2] = (tx, ty)
-        images[i] = cv2.warpAffine(
+        images[i] = transform_stroke_channels(
             image,
+            cv2.warpAffine,
             affine_matrix,
             (new_width, new_height),
             flags=cv2.INTER_LINEAR,
             borderMode=cv2.BORDER_CONSTANT,
-            borderValue=(0, 0, 0, 0),
+            borderValue=0,
         )
     return images, polygons

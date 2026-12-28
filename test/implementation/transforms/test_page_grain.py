@@ -42,21 +42,21 @@ def test_grain_clips_instead_of_wrapping(value):
         assert result.min() > 128
 
 
-@pytest.mark.parametrize("channels", [1, 3, 4])
+@pytest.mark.parametrize("channels", [1, 2, 3, 4])
 def test_grain_is_achromatic_and_preserves_alpha(channels):
     image = np.full((32, 32, channels), 128, dtype=np.uint8)
-    if channels == 4:
-        image[..., 3] = np.arange(32, dtype=np.uint8)
+    if channels in (2, 4):
+        image[..., -1] = np.arange(32, dtype=np.uint8)
     transform = PageGrain()
     transform.rng = 123
 
     result = transform(image)
 
     assert result.shape == image.shape
-    for channel in range(min(channels, 3)):
+    for channel in range(1 if channels <= 2 else 3):
         np.testing.assert_array_equal(result[..., 0], result[..., channel])
-    if channels == 4:
-        np.testing.assert_array_equal(result[..., 3], image[..., 3])
+    if channels in (2, 4):
+        np.testing.assert_array_equal(result[..., -1], image[..., -1])
 
 
 def test_zero_intensity_is_an_identity_without_drawing_noise():

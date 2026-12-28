@@ -27,12 +27,7 @@ def to_grayscale(image: np.ndarray) -> np.ndarray:
 def resize_stroke(
     image: np.ndarray, width: int, height: int, *, interpolation: int
 ) -> np.ndarray:
-    if (
-        image.dtype == np.uint8
-        and image.size
-        and image.shape[:2] == (height, width)
-        and (image.ndim == 2 or (image.ndim == 3 and image.shape[2] == 4))
-    ):
+    if image.shape == (height, width):
         return image.copy()
     return cv2.resize(image, (width, height), interpolation=interpolation)
 
@@ -105,55 +100,41 @@ def crop_or_resize(
 
 
 def crop_image_with_polygon(
-    image: np.ndarray, polygon: Polygon, crop_to_bounds: bool = True
+    image: np.ndarray,
+    polygon: Polygon,
+    crop_to_bounds: bool = True,
 ) -> np.ndarray:
+    """Return an independent grayscale crop containing only polygon ink."""
     h, w = image.shape[:2]
 
-    if not crop_to_bounds:
-        min_x, min_y, max_x, max_y = 0, 0, w, h
-        x1, y1, x2, y2 = 0, 0, w, h
-        cropped = image.copy()
-    else:
+    if crop_to_bounds:
         min_x, min_y, max_x, max_y = map(int, polygon.bounds)
-        x1 = max(0, min_x)
-        y1 = max(0, min_y)
-        x2 = min(w, max_x)
-        y2 = min(h, max_y)
-
-        if x1 >= x2 or y1 >= y2:
-            return np.empty((0, 0, 4), dtype=np.uint8)
-
-        # we copy to detach the object from the original (instead of using a view)
-        cropped = image[y1:y2, x1:x2].copy()
-
-    crop_h, crop_w = cropped.shape[:2]
-
-    # only the crop gets converted
-    if cropped.ndim == 2:
-        bgra_crop = cv2.cvtColor(cropped, cv2.COLOR_GRAY2BGRA)
-    elif cropped.shape[2] == 3:
-        bgra_crop = cv2.cvtColor(cropped, cv2.COLOR_BGR2BGRA)
-    elif cropped.shape[2] == 4:
-        bgra_crop = cropped
+        x1, y1 = max(0, min_x), max(0, min_y)
+        x2, y2 = min(w, max_x), min(h, max_y)
     else:
-        raise ValueError(f"Unsupported image shape: {image.shape}")
+        x1, y1, x2, y2 = 0, 0, w, h
+
+    if x1 >= x2 or y1 >= y2:
+        return np.empty((0, 0), dtype=image.dtype)
+
+    ink = to_grayscale(image[y1:y2, x1:x2])
 
     offset = np.array([x1, y1], dtype=np.int32)
+
     shifted_exterior = np.array(polygon.exterior.coords, dtype=np.int32) - offset
 
-    local_mask = np.zeros((crop_h, crop_w), dtype=np.uint8)
-    cv2.fillPoly(local_mask, [shifted_exterior.reshape((-1, 1, 2))], color=255)
+    local_mask = np.zeros(ink.shape, dtype=np.uint8)
+
+    cv2.fillPoly(local_mask, [shifted_exterior], color=255)
 
     if polygon.interiors:
         shifted_interiors = [
-            (np.array(interior.coords, dtype=np.int32) - offset).reshape((-1, 1, 2))
+            np.array(interior.coords, dtype=np.int32) - offset
             for interior in polygon.interiors
         ]
         cv2.fillPoly(local_mask, shifted_interiors, color=0)
 
-    bgra_crop[:, :, 3] = local_mask
-
-    return bgra_crop
+    return cv2.bitwise_and(ink, ink, mask=local_mask)
 
 
 def extract_stroke_and_stroke_mask(

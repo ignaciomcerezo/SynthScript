@@ -6,6 +6,7 @@ import shapely
 from shapely.geometry import Polygon
 
 from synthscript.shared.geometry_processing import calculate_reading_angles
+from synthscript.shared.image_processing import transform_stroke_channels
 from synthscript.shared.parameters import Parameter
 from synthscript.transforms.geometric_helpers.line_group_info import (
     LineGroupInfo,
@@ -153,13 +154,14 @@ class ParagraphTilt(ParagraphTransform):
             np.matmul(T_dst_inv, H_global, out=H_intermediate)
             np.matmul(H_intermediate, T_src, out=H_local)
 
-            warped_image = cv2.warpPerspective(
+            warped_image = transform_stroke_channels(
                 image,
+                cv2.warpPerspective,
                 H_local,
                 (new_width, new_height),
                 flags=cv2.INTER_LINEAR,
                 borderMode=cv2.BORDER_CONSTANT,
-                borderValue=(0, 0, 0, 0),
+                borderValue=0,
             )
 
             images[i] = warped_image

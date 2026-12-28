@@ -130,7 +130,7 @@ def test_wrapping_and_paragraphs(renderer, tmp_path):
     for line in page.lines.values():
         assert line.polygon.equals(line.polygon.envelope)
         assert line.crop[..., 0].max() > 100
-        assert np.all(line.crop[..., 3] == 255)
+        assert np.all(line.crop[..., 1] == 255)
 
 
 @pytest.mark.parametrize(

@@ -62,9 +62,7 @@ class LineImageSplitter:
             for line in paragraph.lines:
                 if line.id in placed or line.crop.size == 0:
                     continue
-                mask = (line.crop[..., 0] > self.ink_threshold) & (
-                    line.crop[..., 3] > 0
-                )
+                mask = line.crop > self.ink_threshold
                 _, labels, stats, _ = cv2.connectedComponentsWithStats(
                     mask.astype(np.uint8), connectivity=8
                 )
@@ -191,5 +189,6 @@ class LineImageSplitter:
                     removed_islands += 1
 
         for line_id, removal in pending.items():
-            placed[line_id].line.crop[..., 3][removal] = 0
+            placed[line_id].line.crop[removal] = 0
+
         return removed_islands

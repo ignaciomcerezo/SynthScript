@@ -38,8 +38,8 @@ class PageGrain(BackgroundTransform):
             np.add(image, grain, out=transformed)
         elif image.ndim == 3:
             result = np.empty(image.shape, dtype=image.dtype)
-            has_alpha = image.shape[2] == 4
-            channels = 3 if has_alpha else image.shape[2]
+            has_alpha = image.shape[2] in (2, 4)
+            channels = image.shape[2] - int(has_alpha)
             scratch = None if image.dtype == np.float64 else np.empty_like(grain)
             for channel in range(channels):
                 dest = result[..., channel]
@@ -49,7 +49,7 @@ class PageGrain(BackgroundTransform):
                 if scratch is not None:
                     np.copyto(dest, values, casting="unsafe")
             if has_alpha:
-                result[..., 3] = image[..., 3]
+                result[..., -1] = image[..., -1]
             return result
         else:
             transformed = np.empty(image.shape, dtype=np.float64)

@@ -107,6 +107,14 @@ to`load_pages()` after importing `LineImageSplitter` from
 Direct `OCRPage` construction and `load_page_xml()` keep the original
 crops unless a splitter is passed explicitly.
 
+Each `OCRLine.crop` is a KA array with shape `(height, width, 2)`. For
+8-bit images, `crop[..., 0]` stores the amount of ink to subtract and
+`crop[..., 1]` stores opacity from 0 to 255. The renderer subtracts
+`ink * (alpha / 255)` from the paper and clips the result. The ink channel
+is independent of alpha, including under transparent pixels. Custom stroke
+and geometry transforms should return KA and preserve fractional opacity.
+Page strokes, backgrounds and ordinary dataset images remain grayscale.
+
 Assign `orders` before requesting samples. Integer orders select contiguous
 line sequences; `"paragraph"` and `"page"` select those larger units. Sample
 transforms can be added with `add_transform()` or replaced with

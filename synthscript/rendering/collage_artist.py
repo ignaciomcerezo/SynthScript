@@ -170,9 +170,7 @@ class CollageArtist:
         if self.img_poly_transform is not None:
             ordered_lines = sorted(
                 lines,
-                key=lambda line: int(
-                    line.sindex  # ty: ignore[invalid-argument-type]
-                ),
+                key=lambda line: int(line.sindex),  # ty: ignore[invalid-argument-type]
             )
             if (
                 type(self.img_poly_transform) is OCRTransformPack
@@ -281,42 +279,10 @@ class CollageArtist:
 
     @staticmethod
     def _subtract_stroke(canvas: np.ndarray, stroke: np.ndarray) -> None:
-        """Subtract visible ink in place with the existing saturation/alpha rules."""
-        if stroke.ndim == 2:
-            if stroke.dtype == np.uint8 and canvas.dtype == np.uint8:
-                cv2.subtract(canvas, stroke, dst=canvas)
-                return
-            stroke = cv2.cvtColor(stroke, cv2.COLOR_GRAY2BGRA)
-        elif stroke.ndim != 3 or stroke.shape[2] != 4:
-            raise ValueError(
-                "Transformed stroke crops must be grayscale or BGRA; "
-                f"got {stroke.shape}."
-            )
-        uint8_pair = stroke.dtype == np.uint8 and canvas.dtype == np.uint8
-        if uint8_pair:
-            alpha = cv2.extractChannel(stroke, 3)
-            if cv2.countNonZero(cv2.inRange(alpha, 1, 254)) == 0:
-                cv2.subtract(
-                    canvas, cv2.extractChannel(stroke, 0), dst=canvas, mask=alpha
-                )
-                return
-        else:
-            alpha = stroke[..., 3]
-        ink = stroke[..., 0].astype(np.float32)
-        alpha = alpha.astype(np.float32)
-        alpha /= 255.0
-        ink *= alpha
-        if uint8_pair and canvas.ndim == 2:
-            np.subtract(canvas, ink, out=ink)
-            values = ink
-        else:
-            values = canvas.astype(np.float32)
-            values -= ink
-        np.clip(values, 0, 255, out=values)
-        if uint8_pair:
-            np.copyto(canvas, values, casting="unsafe")
-        else:
-            canvas[:] = values.astype(np.uint8)
+        """
+        Subtract visible ink in place, using the stroke data.
+        """
+        cv2.subtract(canvas, stroke, dst=canvas)
 
     @staticmethod
     def _line_overlay(

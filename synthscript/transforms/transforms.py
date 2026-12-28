@@ -97,7 +97,7 @@ class LineTransform(OCRTransform):
     Base transform to be applied over individual lines, as stretching
     a single line or distorting it.
 
-    It should be called over a crop and its corresponding polygon.
+    It receives a KA crop (ink, alpha) and its corresponding polygon.
     """
 
     @abstractmethod
@@ -289,7 +289,7 @@ class ImageTransform(_RandomizedTransform, ABC):
 
 class StrokeTransform(ImageTransform, ABC):
     """
-    Stroke-only base image transform.
+    Stroke-only base image transform. Preserve the KA channel order.
     """
 
     @abstractmethod

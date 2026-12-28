@@ -575,8 +575,7 @@ class LatexRenderer:
                 y1 = min(height, max(y1, int(ys.max()) + 2))
                 polygons[index] = list(box(x0, y0, x1, y1).exterior.coords)
                 metadata_by_id[group[0][0].id]["bbox"] = (x0, y0, x1, y1)
-            crop = isolated_image[y0:y1, x0:x1]
-            crops.append(cv2.cvtColor(255 - crop, cv2.COLOR_GRAY2BGRA))
+            crops.append(255 - isolated_image[y0:y1, x0:x1])
         page = OCRPage.from_explicit_layout(
             transcriptions=transcriptions,
             polygon_coords=polygons,

@@ -37,7 +37,7 @@ def make_overlapping_page(
 
 def ink_pixels(page: OCRPage, line_id: str) -> int:
     crop = page.lines[line_id].crop
-    return int(((crop[..., 0] > 10) & (crop[..., 3] > 0)).sum())
+    return int(((crop[..., 0] > 10) & (crop[..., 1] > 0)).sum())
 
 
 def test_split_preserves_polygon_crop() -> None:

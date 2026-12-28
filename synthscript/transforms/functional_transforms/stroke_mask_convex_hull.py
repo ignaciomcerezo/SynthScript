@@ -20,15 +20,8 @@ class StrokeMaskConvexHull(LineTransform):
     def __call__(
         self, image: np.ndarray, polygon: Polygon
     ) -> tuple[np.ndarray, Polygon]:
-        if image.ndim != 3 or image.shape[2] != 4:
-            raise ValueError("StrokeMaskConvexHull requires a BGRA stroke crop.")
 
-        if image.dtype == np.uint8 and image.size:
-            mask = cv2.inRange(image, (1, 0, 0, 1), (255, 255, 255, 255))
-        else:
-            ink = (image[..., 0] > 0) & (image[..., 3] > 0)
-            mask = ink.astype(np.uint8)
-        points = cv2.findNonZero(mask)
+        points = cv2.findNonZero(image)
         if points is None:
             return image, polygon
         points = points.reshape(-1, 2)

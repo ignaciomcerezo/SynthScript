@@ -42,7 +42,7 @@ def test_disabled_risky_transform_skips_correction_and_preserves_rng(monkeypatch
         unexpected_correction,
     )
     polygons = [shapely.box(0, 0, 80, 10), shapely.box(0, 8, 80, 18)]
-    images = [np.zeros((10, 80, 4), dtype=np.uint8) for _ in polygons]
+    images = [np.zeros((10, 80, 2), dtype=np.uint8) for _ in polygons]
     _, result = pack([(images, list(polygons))])
     assert all(a is b for a, b in zip(polygons, result, strict=True))
     expected_rng = np.random.default_rng(123)

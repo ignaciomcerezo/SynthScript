@@ -107,7 +107,7 @@ def test_legacy_transform_identity_is_preserved_unless_copying_is_requested():
 def test_layout_applies_stroke_and_background_transforms_without_mutating_source():
     page = make_two_line_page()
     for line in page.lines.values():
-        line.crop[..., :3] = 200
+        line.crop[..., 0] = 200
     original_crops = {key: line.crop.copy() for key, line in page.lines.items()}
     generator = LayoutGenerator(rng=42)
     generator.set_transform(InkFade(0.5), PageGrain(0.2))
@@ -118,7 +118,7 @@ def test_layout_applies_stroke_and_background_transforms_without_mutating_source
     for key, line in generated.lines.items():
         np.testing.assert_array_equal(line.crop, InkFade(0.5)(original_crops[key]))
         np.testing.assert_array_equal(page.lines[key].crop, original_crops[key])
-        assert line.crop.shape[2] == 4
+        assert line.crop.shape[2] == 2
     assert generated.full_transcription == page.full_transcription
 
 

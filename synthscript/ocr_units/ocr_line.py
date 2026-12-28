@@ -8,6 +8,10 @@ from shapely import Polygon
 class OCRLine:
     """
     A text line and the image/geometry data used by SynthScript.
+
+    The crop is a KA array of shape (H, W, 2), normally uint8. Channel 0 is
+    the amount of ink to subtract and channel 1 is the alpha channel (0..255).
+    Transparent pixels may still contain ink. Transforms must preserve both.
     """
 
     id: str
