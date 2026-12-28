@@ -5,13 +5,13 @@ from collections.abc import Sequence
 import cv2
 import numpy as np
 import torch
-from shapely.affinity import affine_transform
 from shapely.geometry import Polygon, box
 from ultralytics.utils.ops import (  # ty: ignore[unresolved-import]
     xyxyxyxy2xywhr,
 )
 
 from synthscript.datasets.segmentation.formatters import _polygon_to_mask
+from synthscript.shared.geometry_processing import affine_polygon_group
 from synthscript.training.yolo.helpers import letterbox
 
 
@@ -20,21 +20,29 @@ class _YOLOFormatter:
         self.imgsz = imgsz
 
     def _prepare_sample(
-        self, image: np.ndarray, polygons: Sequence[Polygon], index: int
+        self,
+        image: np.ndarray,
+        polygons: Sequence[Polygon],
+        index: int,
     ) -> tuple[dict, list[Polygon]]:
         h0, w0 = image.shape[:2]
-        canvas, r, pad = letterbox(cv2.cvtColor(image, cv2.COLOR_GRAY2BGR), self.imgsz)
+
+        canvas, r, pad = letterbox(image, self.imgsz)
         left, top = pad
+
         sample = {
-            "img": torch.from_numpy(np.ascontiguousarray(canvas.transpose(2, 0, 1))),
+            "img": torch.from_numpy(np.broadcast_to(canvas, (3, *canvas.shape)).copy()),
             "im_file": f"synthetic_{index}.jpg",
             "ori_shape": (h0, w0),
             "resized_shape": (self.imgsz, self.imgsz),
             "ratio_pad": ((r, r), pad),
         }
-        return sample, [
-            affine_transform(poly, (r, 0, 0, r, left, top)) for poly in polygons
-        ]
+
+        return sample, affine_polygon_group(
+            list(polygons),
+            (r, 0, 0, r),
+            (left, top),
+        )
 
     @staticmethod
     def collate_fn(batch: list[dict]) -> dict:

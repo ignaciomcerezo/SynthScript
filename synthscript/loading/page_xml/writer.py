@@ -1,11 +1,14 @@
 import json
+import math
 import os
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 
 import lxml.etree as etree  # ty: ignore[unresolved-import]
+from shapely import make_valid
 from shapely.affinity import scale as scale_geometry
+from shapely.errors import GEOSException
 from shapely.geometry import Polygon
 from shapely.ops import unary_union
 
@@ -93,6 +96,39 @@ def _region_polygon(line_polygons: list[Polygon]) -> Polygon:
     if not isinstance(hull, Polygon) or hull.is_empty:
         raise ValueError("Paragraph lines do not form a usable region polygon.")
     return hull
+
+
+def _page_region_polygon(
+    line_polygons: list[Polygon], *, x_scale: float, y_scale: float
+) -> Polygon:
+    """Scale a region, recomputing its union only for harmless numeric artifacts."""
+
+    def scaled(polygon: Polygon) -> Polygon:
+        return scale_geometry(polygon, xfact=x_scale, yfact=y_scale, origin=(0, 0))
+
+    region = scaled(_region_polygon(line_polygons))
+    if region.is_valid:
+        return region
+
+    try:
+        candidate = _region_polygon([scaled(line) for line in line_polygons])
+        repaired = make_valid(region)
+        polygon_parts = [
+            part
+            for part in getattr(repaired, "geoms", (repaired,))
+            if isinstance(part, Polygon) and part.area > 0
+        ]
+        if (
+            candidate.is_valid
+            and len(polygon_parts) == 1
+            and math.isclose(candidate.area, region.area, rel_tol=1e-12, abs_tol=1e-6)
+            and candidate.symmetric_difference(polygon_parts[0]).area
+            <= max(1e-6, candidate.area * 1e-12)
+        ):
+            return candidate
+    except (GEOSException, ValueError):
+        pass
+    return region
 
 
 def _validate_image_shapes(
@@ -262,8 +298,10 @@ def save_page_xml(
             region,
             page_tag("Coords"),
             points=polygon_to_page_points(
-                page_polygon(
-                    _region_polygon([line.polygon for line in paragraph.lines])
+                _page_region_polygon(
+                    [line.polygon for line in paragraph.lines],
+                    x_scale=x_scale,
+                    y_scale=y_scale,
                 )
             ),
         )
