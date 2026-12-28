@@ -6,7 +6,6 @@ import numpy as np
 import shapely
 from shapely import Polygon
 
-from synthscript.shared.image_processing import transform_stroke_channels
 from synthscript.shared.parameters import Parameter
 from synthscript.transforms.geometric_helpers.line_group_info import LineGroupInfo
 from synthscript.transforms.transforms import (
@@ -197,9 +196,8 @@ class _DirectionalArchWarp(ParagraphTransform):
             coords -= origin
             maps.append(coords.astype(np.float32))
 
-        return transform_stroke_channels(
+        return cv2.remap(
             image,
-            cv2.remap,
             maps[0],
             maps[1],
             interpolation=cv2.INTER_LINEAR,
