@@ -366,7 +366,9 @@ class OCRPage:
 
     @property
     def full_transcription(self):
-        lines = sorted(list(self.lines.values()), key=lambda line: line.sindex)  # ty: ignore[no-matching-overload]
+        lines = sorted(
+            list(self.lines.values()), key=lambda line: line.sindex
+        )  # ty: ignore[no-matching-overload]
         return self.line_separator.join(line.text for line in lines)
 
     def __repr__(self):
