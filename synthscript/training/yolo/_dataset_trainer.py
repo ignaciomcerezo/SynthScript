@@ -15,7 +15,7 @@ class DatasetTrainerMixin:
             "val": "val",
             "nc": 1,
             "names": {0: "line"},
-            "channels": 3,
+            "channels": 1,
         }
         return self.data
 

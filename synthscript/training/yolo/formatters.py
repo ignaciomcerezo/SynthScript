@@ -31,7 +31,7 @@ class _YOLOFormatter:
         left, top = pad
 
         sample = {
-            "img": torch.from_numpy(np.broadcast_to(canvas, (3, *canvas.shape)).copy()),
+            "img": torch.from_numpy(canvas).unsqueeze(0),
             "im_file": f"synthetic_{index}.jpg",
             "ori_shape": (h0, w0),
             "resized_shape": (self.imgsz, self.imgsz),
