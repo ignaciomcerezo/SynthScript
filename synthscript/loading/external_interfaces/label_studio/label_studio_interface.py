@@ -262,6 +262,8 @@ class LabelStudioInterface(ExternalInterface):
         tasks = self.fetch_simplified_tasks()
 
         for task in tqdm(tasks, desc="Converting pages into XML format..."):
+            if not task.annotations:
+                continue  # no point loading anything we dont have annotations for
             image_url = task.data.image_url
             task_id = task.id
             page = Path(url_unquote(image_url)).stem
@@ -375,4 +377,6 @@ class LabelStudioInterface(ExternalInterface):
                     stroke_image_path=stroke_image_path,
                     background_image_path=background_image_path,
                     metadata=metadata,
+                    verify_image_data=False,
+                    # we don't need to reopen images, header only
                 )

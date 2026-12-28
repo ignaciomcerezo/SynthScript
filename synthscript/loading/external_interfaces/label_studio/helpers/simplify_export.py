@@ -170,7 +170,7 @@ def simplify_task(task_input: dict | LabelStudioTask) -> SimplifiedTask:
         )
         simplified_annotations.append(
             SimplifiedAnnotation.model_validate(
-                {**ann.model_dump(), "result": new_results}
+                {**ann.model_dump(exclude={"result"}), "result": new_results}
             )
         )
 
@@ -178,7 +178,10 @@ def simplify_task(task_input: dict | LabelStudioTask) -> SimplifiedTask:
         print(f"Task {task.id}: ignored {empty_boxes_on_page} empty text segments.")
 
     return SimplifiedTask.model_validate(
-        {**task.model_dump(), "annotations": simplified_annotations}
+        {
+            **task.model_dump(exclude={"annotations"}),
+            "annotations": simplified_annotations,
+        }
     )
 
 

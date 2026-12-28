@@ -29,13 +29,10 @@ class ImageSeparationInterface(ExternalInterface):
             desc="Stroke/background separation...",
         ):
 
-            raw_image = paths.load_image_grayscale_np(raw_image_path)
-
-            if raw_image is None:
-                raise ValueError("Tried to separate nonexistent image.")
-
             if paths.has_processed_images(raw_image_path.stem):
                 continue
+
+            raw_image = paths.load_image_grayscale_np(raw_image_path)
 
             background, stroke = separate_background_and_stroke(
                 raw_image,

@@ -32,6 +32,7 @@ from synthscript.loading.page_xml.helpers import (
 )
 from synthscript.loading.page_xml.validation import validate_page_xml
 from synthscript.ocr_units import OCRPage
+from synthscript.shared.image_handling import read_image_shape
 from synthscript.shared.path_bundle import PathBundle
 
 
@@ -99,29 +100,44 @@ def _validate_image_shapes(
     raw_image_path: Path,
     stroke_image_path: Path | None,
     background_image_path: Path | None,
+    *,
+    verify_image_data: bool,
 ) -> tuple[int, int]:
-    raw = PathBundle.load_image_grayscale_np(raw_image_path)
-    alternatives = {}
-    if stroke_image_path is not None:
-        alternatives["stroke"] = PathBundle.load_image_grayscale_np(stroke_image_path)
-    if background_image_path is not None:
-        alternatives["background"] = PathBundle.load_image_grayscale_np(
-            background_image_path
+
+    def shape(path: Path) -> tuple[int, int]:
+        if verify_image_data:
+            return PathBundle.load_image_grayscale_np(path).shape[:2]
+        return read_image_shape(path)
+
+    raw_shape = shape(raw_image_path)
+    expected = page.image_dimensions
+
+    for role, path in (
+        ("Stroke", stroke_image_path),
+        ("Background", background_image_path),
+    ):
+        if path is None:
+            continue
+
+        actual = shape(path)
+
+        if actual != expected:
+            raise ValueError(
+                f"{role} image dimensions {actual} do not match OCRPage dimensions "
+                f"{expected}."
+            )
+
+    if (
+        stroke_image_path is None
+        and background_image_path is None
+        and raw_shape != expected
+    ):
+        raise ValueError(
+            f"Raw image dimensions {raw_shape} do not match OCRPage dimensions"
+            f" {expected}, and no processed alternative image was given."
         )
 
-    expected = page.image_dimensions
-    for role, image in alternatives.items():
-        if image.shape[:2] != expected:
-            raise ValueError(
-                f"{role.capitalize()} image dimensions {image.shape[:2]} do not "
-                f"match OCRPage dimensions {expected}."
-            )
-    if not alternatives and raw.shape[:2] != expected:
-        raise ValueError(
-            f"Raw image dimensions {raw.shape[:2]} do not match OCRPage "
-            f"dimensions {expected}, and no processed alternative image was given."
-        )
-    return raw.shape[:2]
+    return raw_shape
 
 
 def save_page_xml(
@@ -133,6 +149,7 @@ def save_page_xml(
     background_image_path: Path | None = None,
     metadata: Mapping[str, object] | None = None,
     validate: bool = True,
+    verify_image_data: bool = True,
 ) -> None:
     """Serialize one OCRPage as canonical PAGE-XML 2024-07-15."""
     xml_path = Path(xml_path)
@@ -150,6 +167,7 @@ def save_page_xml(
         raw_image_path,
         stroke_image_path,
         background_image_path,
+        verify_image_data=verify_image_data,
     )
     page_height, page_width = page.image_dimensions
     x_scale = width / page_width
@@ -284,9 +302,9 @@ def save_page_xml(
             page_tag("TextEquiv"),
             index="0",
         )
-        etree.SubElement(
-            region_text_equiv, page_tag("Unicode")
-        ).text = paragraph.transcription(page.line_separator)
+        etree.SubElement(region_text_equiv, page_tag("Unicode")).text = (
+            paragraph.transcription(page.line_separator)
+        )
         region_elements.append((region, region_id))
 
     if region_elements:
