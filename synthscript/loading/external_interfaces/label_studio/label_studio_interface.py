@@ -37,8 +37,16 @@ from .helpers.json_conversor import (
 from .helpers.simplify_export import (
     simplify_tasks,
 )
+from .helpers.sync_manifest import (
+    SyncManifest,
+    TaskExport,
+    is_label_studio_xml,
+    task_fingerprint,
+    xml_filenames,
+)
 from .ls_typed_dicts import (
     RectangleResult,
+    SimplifiedAnnotation,
     SimplifiedTask,
 )
 
@@ -246,8 +254,8 @@ class LabelStudioInterface(ExternalInterface):
     def parts_required(self):
         return {"raw_images", "background_images", "stroke_images"}
 
-    def setup(self, paths: PathBundle) -> None:
-        """Fetch Label Studio annotations and write canonical PAGE-XML."""
+    def setup(self, paths: PathBundle, *, force: bool = False) -> None:
+        """Synchronize PAGE-XML with a complete Label Studio export."""
         if not self.online:
             print(
                 f"LSI configured with online={self.online}; "
@@ -255,128 +263,201 @@ class LabelStudioInterface(ExternalInterface):
             )
             return
 
-        if self.annotations_are_up_to_date(paths):
-            print("Local PAGE-XML annotations are already up to date.")
-            return
-
         tasks = self.fetch_simplified_tasks()
-
-        for task in tqdm(tasks, desc="Converting pages into XML format..."):
+        directory = paths.page_xml_path
+        previous = SyncManifest.load(paths, self.url, self.project_id)
+        manifest = SyncManifest(
+            version=1, server_url=self.url, project_id=self.project_id
+        )
+        owned = previous.files if previous else set()
+        changed: list[tuple[SimplifiedTask, TaskExport]] = []
+        expected: set[str] = set()
+        seen: set[int] = set()
+        for task in tasks:
+            if task.id in seen:
+                raise ValueError(f"Duplicate Label Studio task {task.id}.")
+            seen.add(task.id)
             if not task.annotations:
-                continue  # no point loading anything we dont have annotations for
-            image_url = task.data.image_url
-            task_id = task.id
-            page = Path(url_unquote(image_url)).stem
-            raw_image_path = paths.get_raw_image_path(page)
-            stroke_image_path = paths.get_stroke_image_path(page)
-            background_image_path = paths.get_background_image_path(page)
-            stroke = paths.load_stroke_image(page)
-            background = paths.load_background_image(page)
-            if stroke.shape != background.shape:
+                continue
+            entry = self._task_export(paths, task)
+            if expected.intersection(entry.files):
                 raise ValueError(
-                    f"Stroke and background images for page {page!r} must have "
-                    "identical dimensions."
+                    f"Multiple Label Studio tasks target page {entry.page!r}."
                 )
-            height, width = stroke.shape[:2]
+            expected.update(entry.files)
+            if (
+                not force
+                and previous is not None
+                and previous.tasks.get(task.id) == entry
+                and all((directory / name).is_file() for name in entry.files)
+            ):
+                manifest.tasks[task.id] = entry
+            else:
+                for name in entry.files:
+                    path = directory / name
+                    if path.exists() and not is_label_studio_xml(path):
+                        raise FileExistsError(
+                            f"Unrelated PAGE-XML already exists: {path}"
+                        )
+                changed.append((task, entry))
 
-            for subindex, simplified_ann in enumerate(task.annotations):
-                transcriptions: list[str] = []
-                poly_coords: list[list[tuple[float, float]]] = []
-                ids: list[str] = []
-                rotations: list[float] = []
+        obsolete = owned - expected
+        if changed:
+            # Invalidate old fingerprints before replacing any files. Keep ownership
+            # across interruptions, including newly added annotation subindices.
+            pending = (owned | expected) - manifest.files
+            manifest.pending = sorted(pending)
+            manifest.save(directory)
+            try:
+                for task, entry in tqdm(
+                    changed, desc="Converting pages into XML format..."
+                ):
+                    self._export_task(paths, task, entry.page)
+                    manifest.tasks[task.id] = entry
+                    pending.difference_update(entry.files)
+            except Exception:
+                manifest.pending = sorted(pending)
+                manifest.save(directory)
+                raise
+            manifest.pending = []
 
-                completer: str = self._usernames[simplified_ann.completed_by]
-                updater: str = self._usernames[simplified_ann.updated_by]
-                ann_id = simplified_ann.id
+        for name in obsolete:
+            path = directory / name
+            if path.exists() and is_label_studio_xml(path):
+                path.unlink()
+        if changed or manifest != previous:
+            manifest.save(directory)
 
-                results = simplified_ann.result
-                try:
-                    box2text, id2boxres, id2txtres = pair_lines(results)
-                except ValueError as exc:
-                    raise ValueError(f"Task {task_id} {exc}") from exc
+    def _task_export(self, paths: PathBundle, task: SimplifiedTask) -> TaskExport:
+        page = Path(url_unquote(task.data.image_url)).stem
+        metadata = [
+            self._annotation_metadata(task.id, index, ann)
+            for index, ann in enumerate(task.annotations)
+        ]
+        images = (
+            paths.get_raw_image_path(page),
+            paths.get_stroke_image_path(page),
+            paths.get_background_image_path(page),
+        )
+        return TaskExport(
+            page=page,
+            files=xml_filenames(paths, page, len(task.annotations)),
+            fingerprint=task_fingerprint(task, metadata, images),
+        )
 
-                trios = [
+    def _annotation_metadata(
+        self, task_id: int, subindex: int, ann: SimplifiedAnnotation
+    ) -> dict[str, object]:
+        return {
+            LABEL_STUDIO_TASK_ID: task_id,
+            LABEL_STUDIO_COMPLETER: self._usernames[ann.completed_by],
+            LABEL_STUDIO_UPDATER: self._usernames[ann.updated_by],
+            LABEL_STUDIO_ANNOTATION_ID: ann.id,
+            LABEL_STUDIO_PROJECT: ann.project,
+            LABEL_STUDIO_UNIQUE_ID: ann.unique_id,
+            LABEL_STUDIO_GROUND_TRUTH: ann.ground_truth,
+            LABEL_STUDIO_CREATED_AT: ann.created_at,
+            LABEL_STUDIO_UPDATED_AT: ann.updated_at,
+            LABEL_STUDIO_LEAD_TIME: ann.lead_time,
+            SYNTHSCRIPT_SUBINDEX: subindex,
+            SYNTHSCRIPT_SOURCE: "Label Studio",
+        }
+
+    def _export_task(self, paths: PathBundle, task: SimplifiedTask, page: str) -> None:
+        task_id = task.id
+        raw_image_path = paths.get_raw_image_path(page)
+        stroke_image_path = paths.get_stroke_image_path(page)
+        background_image_path = paths.get_background_image_path(page)
+        stroke = paths.load_stroke_image(page)
+        background = paths.load_background_image(page)
+        if stroke.shape != background.shape:
+            raise ValueError(
+                f"Stroke and background images for page {page!r} must have "
+                "identical dimensions."
+            )
+        height, width = stroke.shape[:2]
+
+        for subindex, simplified_ann in enumerate(task.annotations):
+            transcriptions: list[str] = []
+            poly_coords: list[list[tuple[float, float]]] = []
+            ids: list[str] = []
+            rotations: list[float] = []
+
+            results = simplified_ann.result
+            try:
+                box2text, id2boxres, id2txtres = pair_lines(results)
+            except ValueError as exc:
+                raise ValueError(f"Task {task_id} {exc}") from exc
+
+            trios = [
+                (
+                    id2boxres[key],
+                    id2txtres[box2text[key]],
+                    f"{key}-{box2text[key]}",
+                )
+                for key in id2boxres
+                if key in box2text and box2text[key] in id2txtres
+            ]
+
+            for trio in trios:
+                box_result = trio[0]
+                txt_result = trio[1]
+                transcription = txt_result.value.text
+                assert len(transcription) == 1
+                transcriptions.append(transcription[0])
+
+                percentage_bounds = extract_bounds(box_result)
+                assert len(percentage_bounds) > 3
+                pixel_bounds = [
                     (
-                        id2boxres[key],
-                        id2txtres[box2text[key]],
-                        f"{key}-{box2text[key]}",
+                        min(max(float(x), 0.0), 100.0) * width / 100.0,
+                        min(max(float(y), 0.0), 100.0) * height / 100.0,
                     )
-                    for key in id2boxres
-                    if key in box2text and box2text[key] in id2txtres
+                    for x, y in percentage_bounds
                 ]
+                polygon = Polygon(pixel_bounds)
+                if not polygon.is_valid:
+                    repaired = make_valid(polygon)
+                    polygon = (
+                        repaired
+                        if isinstance(repaired, Polygon)
+                        else repaired.convex_hull
+                    )
+                if polygon.is_empty or not isinstance(polygon, Polygon):
+                    raise ValueError(
+                        f"Label Studio region {trio[2]!r} has no usable polygon."
+                    )
+                poly_coords.append(list(polygon.exterior.coords)[:-1])
 
-                for trio in trios:
-                    box_result = trio[0]
-                    txt_result = trio[1]
-                    transcription = txt_result.value.text
-                    assert len(transcription) == 1
-                    transcriptions.append(transcription[0])
+                ids.append(trio[2])
 
-                    percentage_bounds = extract_bounds(box_result)
-                    assert len(percentage_bounds) > 3
-                    pixel_bounds = [
-                        (
-                            min(max(float(x), 0.0), 100.0) * width / 100.0,
-                            min(max(float(y), 0.0), 100.0) * height / 100.0,
-                        )
-                        for x, y in percentage_bounds
-                    ]
-                    polygon = Polygon(pixel_bounds)
-                    if not polygon.is_valid:
-                        repaired = make_valid(polygon)
-                        polygon = (
-                            repaired
-                            if isinstance(repaired, Polygon)
-                            else repaired.convex_hull
-                        )
-                    if polygon.is_empty or not isinstance(polygon, Polygon):
-                        raise ValueError(
-                            f"Label Studio region {trio[2]!r} has no usable polygon."
-                        )
-                    poly_coords.append(list(polygon.exterior.coords)[:-1])
+                if isinstance(box_result, RectangleResult):
+                    rotations.append(box_result.value.rotation)
+                else:
+                    rotations.append(calculate_reading_angle(polygon))
 
-                    ids.append(trio[2])
-
-                    if isinstance(box_result, RectangleResult):
-                        rotations.append(box_result.value.rotation)
-                    else:
-                        rotations.append(calculate_reading_angle(polygon))
-
-                metadata = {
-                    LABEL_STUDIO_TASK_ID: task_id,
-                    LABEL_STUDIO_COMPLETER: completer,
-                    LABEL_STUDIO_UPDATER: updater,
-                    LABEL_STUDIO_ANNOTATION_ID: ann_id,
-                    LABEL_STUDIO_PROJECT: simplified_ann.project,
-                    LABEL_STUDIO_UNIQUE_ID: simplified_ann.unique_id,
-                    LABEL_STUDIO_GROUND_TRUTH: simplified_ann.ground_truth,
-                    LABEL_STUDIO_CREATED_AT: simplified_ann.created_at,
-                    LABEL_STUDIO_UPDATED_AT: simplified_ann.updated_at,
-                    LABEL_STUDIO_LEAD_TIME: simplified_ann.lead_time,
-                    SYNTHSCRIPT_SUBINDEX: subindex,
-                    SYNTHSCRIPT_SOURCE: "Label Studio",
-                }
-                ocr_page = OCRPage(
-                    transcriptions=transcriptions,
-                    polygon_coords=poly_coords,
-                    line_ids=ids,
-                    rotations=rotations,
-                    page_id=page,
-                    stroke=stroke,
-                    background=background,
-                    metadata={
-                        key: str(value)
-                        for key, value in metadata.items()
-                        if value is not None
-                    },
-                )
-                save_page_xml(
-                    ocr_page,
-                    paths.get_page_xml_path(page, subindex),
-                    raw_image_path=raw_image_path,
-                    stroke_image_path=stroke_image_path,
-                    background_image_path=background_image_path,
-                    metadata=metadata,
-                    verify_image_data=False,
-                    # we don't need to reopen images, header only
-                )
+            metadata = self._annotation_metadata(task_id, subindex, simplified_ann)
+            ocr_page = OCRPage(
+                transcriptions=transcriptions,
+                polygon_coords=poly_coords,
+                line_ids=ids,
+                rotations=rotations,
+                page_id=page,
+                stroke=stroke,
+                background=background,
+                metadata={
+                    key: str(value)
+                    for key, value in metadata.items()
+                    if value is not None
+                },
+            )
+            save_page_xml(
+                ocr_page,
+                paths.get_page_xml_path(page, subindex),
+                raw_image_path=raw_image_path,
+                stroke_image_path=stroke_image_path,
+                background_image_path=background_image_path,
+                metadata=metadata,
+                verify_image_data=False,
+                # we don't need to reopen images, header only
+            )

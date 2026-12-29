@@ -96,7 +96,7 @@ class LatexRenderer:
         engine = str(Path(engine).absolute())
         converter = str(Path(converter).absolute())
         try:
-            import resvg_py
+            import resvg_py  # ty: ignore[unresolved-import]
         except ImportError as exc:
             raise LatexRenderError(
                 "Install the renderer extra: pip install 'synthscript[latex]'."
@@ -225,7 +225,7 @@ class LatexRenderer:
         """
         Wrapped words are split into rendered fragments with original source offsets.
         """
-        import resvg_py
+        import resvg_py  # ty: ignore[unresolved-import]
 
         starts = {
             el.get("data-ss-start"): el for el in root.iter() if el.get("data-ss-start")
@@ -529,7 +529,7 @@ class LatexRenderer:
 
         # some line boxes can overlap: we render each line's SVG objects so it owns
         # its rendered content
-        import resvg_py
+        import resvg_py  # ty: ignore[unresolved-import]
 
         crops: list[np.ndarray] = []
         metadata_by_id = {obj["id"]: obj for obj in object_metadata}

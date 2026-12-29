@@ -31,7 +31,9 @@ class DatasetTrainerMixin:
             )
         self._prepare_dataset(dataset)
         # Ultralytics resolves the validation label root before loading any samples.
-        dataset.im_files = [synthetic_image_name(i) for i in range(len(dataset))]
+        dataset.im_files = [  # ty: ignore[unresolved-attribute]
+            synthetic_image_name(i) for i in range(len(dataset))
+        ]
         return dataset
 
     def _prepare_dataset(self, dataset: SegmentationDataset) -> None:

@@ -57,7 +57,9 @@ def page_orientation_to_ocr_rotation(orientation: float) -> float:
     return normalize_page_orientation(-float(orientation))
 
 
-def polygon_from_page_points(points: list[tuple[float, float]]) -> Polygon:
+def polygon_from_page_points(
+    points: list[tuple[float, float]], warn: bool = False
+) -> Polygon:
     """Validate PAGE points and safely repair a polygon when possible."""
     if len(points) < 3 or len(set(points)) < 3:
         raise ValueError("PAGE Coords needs at least three distinct points.")
@@ -68,10 +70,11 @@ def polygon_from_page_points(points: list[tuple[float, float]]) -> Polygon:
 
     polygon = Polygon(points)
     if not polygon.is_valid:
-        warnings.warn(
-            "Repairing invalid PAGE Coords with Shapely before loading.",
-            stacklevel=2,
-        )
+        if warn:
+            warnings.warn(
+                "Repairing invalid PAGE Coords with Shapely before loading.",
+                stacklevel=2,
+            )
         repaired = make_valid(polygon)
         polygon = repaired if isinstance(repaired, Polygon) else repaired.convex_hull
     if polygon.is_empty or not isinstance(polygon, Polygon) or polygon.area <= 0:

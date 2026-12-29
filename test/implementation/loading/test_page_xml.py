@@ -1,3 +1,4 @@
+import json
 import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -11,6 +12,9 @@ from lxml import etree  # ty: ignore[unresolved-import]
 import synthscript.loading.page_loader as page_loader_module
 import synthscript.loading.page_xml.parser as page_xml_parser
 from synthscript.loading.external_interfaces import LabelStudioInterface
+from synthscript.loading.external_interfaces.label_studio import (
+    label_studio_interface as studio,
+)
 from synthscript.loading.external_interfaces.label_studio.helpers import simplify_export
 from synthscript.loading.page_loader import load_pages
 from synthscript.loading.page_xml import (
@@ -511,7 +515,6 @@ def test_label_studio_writes_page_with_inferred_reading_order(
     }
     interface = LabelStudioInterface("https://example.invalid", "token")
     interface.users().update_usernames(["admin", "annotator"])
-    monkeypatch.setattr(interface, "annotations_are_up_to_date", lambda *args: False)
     monkeypatch.setattr(
         interface,
         "fetch_simplified_tasks",
@@ -592,7 +595,7 @@ def test_label_studio_checks_page_xml_creation_against_remote_update(
     assert not interface.annotations_are_up_to_date(paths, project)
 
 
-def test_label_studio_setup_skips_download_when_page_xml_is_current(
+def test_label_studio_setup_fetches_snapshot_even_when_page_xml_is_current(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -600,9 +603,298 @@ def test_label_studio_setup_skips_download_when_page_xml_is_current(
     interface = LabelStudioInterface("https://example.invalid", "token")
     monkeypatch.setattr(interface, "annotations_are_up_to_date", lambda *args: True)
 
-    def fail_fetch():
-        pytest.fail("The full Label Studio export should not be downloaded.")
+    downloads = []
 
-    monkeypatch.setattr(interface, "fetch_simplified_tasks", fail_fetch)
+    def fetch():
+        downloads.append(True)
+        return []
 
+    monkeypatch.setattr(interface, "fetch_simplified_tasks", fetch)
     interface.setup(paths)
+    assert downloads == [True]
+
+
+def _annotation(ann_id: int, text: str) -> dict:
+    return {
+        "id": ann_id,
+        "completed_by": 1,
+        "updated_by": 2,
+        "result": [
+            {
+                "id": "box",
+                "type": "rectanglelabels",
+                "original_width": 120,
+                "original_height": 80,
+                "value": {"x": 10, "y": 10, "width": 80, "height": 10, "rotation": 0},
+            },
+            {"id": "text", "type": "textarea", "value": {"text": [text]}},
+            {"type": "relation", "from_id": "box", "to_id": "text"},
+        ],
+    }
+
+
+@pytest.fixture
+def sync(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    paths = PathBundle(tmp_path)
+    for page in ("a", "b", "c"):
+        _write_images(paths, page)
+    tasks = [
+        {
+            "id": 1,
+            "data": {"image_url": "a.png"},
+            "annotations": [_annotation(11, "café")],
+        },
+        {
+            "id": 2,
+            "data": {"image_url": "b.png"},
+            "annotations": [_annotation(22, "β")],
+        },
+    ]
+    users = [
+        SimpleNamespace(id=1, username="alice"),
+        SimpleNamespace(id=2, username="bob"),
+    ]
+    project = SimpleNamespace(export_tasks=lambda: tasks)
+    client = SimpleNamespace(get_project=lambda id: project, get_users=lambda: users)
+    monkeypatch.setattr(studio, "_make_client", lambda **kwargs: client)
+    interface = LabelStudioInterface("https://example.invalid", "token")
+    decoded, written = [], []
+    load = PathBundle.load_image_grayscale_np
+
+    def track_load(path):
+        decoded.append(path)
+        return load(path)
+
+    def track_save(page, path, **kwargs):
+        written.append(path.name)
+        save_page_xml(page, path, **kwargs)
+
+    monkeypatch.setattr(PathBundle, "load_image_grayscale_np", staticmethod(track_load))
+    monkeypatch.setattr(studio, "save_page_xml", track_save)
+
+    def run(*, force=False):
+        decoded.clear()
+        written.clear()
+        interface.setup(paths, force=force)
+
+    return SimpleNamespace(
+        paths=paths,
+        tasks=tasks,
+        users=users,
+        project=project,
+        interface=interface,
+        decoded=decoded,
+        written=written,
+        run=run,
+        manifest=paths.page_xml_path / "sync_manifest.json",
+    )
+
+
+def test_label_studio_incremental_sync(sync: SimpleNamespace) -> None:
+    sync.run()
+    assert sync.written == ["s0_pga.xml", "s0_pgb.xml"]
+    assert len(sync.decoded) == 4
+    manifest = json.loads(sync.manifest.read_text(encoding="utf-8"))
+    assert manifest["version"] == 1
+    assert manifest["project_id"] == 4
+    assert manifest["server_url"] == sync.interface.url
+    assert manifest["tasks"]["1"]["page"] == "a"
+    assert manifest["tasks"]["1"]["files"] == ["s0_pga.xml"]
+    assert len(manifest["tasks"]["1"]["fingerprint"]) == 64
+
+    sync.run()
+    assert sync.decoded == []
+    assert sync.written == []
+
+    sync.tasks[0]["annotations"][0]["result"][1]["value"]["text"] = ["changed"]
+    sync.run()
+    assert sync.written == ["s0_pga.xml"]
+    assert sync.decoded == [
+        sync.paths.get_stroke_image_path("a"),
+        sync.paths.get_background_image_path("a"),
+    ]
+    assert (
+        load_page_xml(sync.paths.get_page_xml_path("a"), sync.paths).full_transcription
+        == "changed"
+    )
+
+    sync.tasks.append(
+        {
+            "id": 3,
+            "data": {"image_url": "c.png"},
+            "annotations": [_annotation(33, "new")],
+        }
+    )
+    sync.run()
+    assert sync.written == ["s0_pgc.xml"]
+    sync.run(force=True)
+    assert sync.written == ["s0_pga.xml", "s0_pgb.xml", "s0_pgc.xml"]
+    sync.manifest.unlink()
+    sync.run()
+    assert sync.written == ["s0_pga.xml", "s0_pgb.xml", "s0_pgc.xml"]
+
+
+def test_label_studio_annotation_and_task_removal(sync: SimpleNamespace) -> None:
+    sync.run()
+    annotations = sync.tasks[0]["annotations"]
+    annotations.append(_annotation(12, "second"))
+    sync.run()
+    assert sync.written == ["s0_pga.xml", "s1_pga.xml"]
+    assert len(sync.decoded) == 2
+    annotations.reverse()
+    sync.run()
+    assert sync.written == ["s0_pga.xml", "s1_pga.xml"]
+    annotations.pop(0)
+    sync.run()
+    assert sync.written == ["s0_pga.xml"]
+    assert not sync.paths.get_page_xml_path("a", 1).exists()
+    assert (
+        load_page_xml(sync.paths.get_page_xml_path("a"), sync.paths).full_transcription
+        == "café"
+    )
+
+    manual = sync.paths.get_page_xml_path("a", 2)
+    manual.write_bytes(b"<manual/>")
+    sync.tasks.pop()
+    sync.run()
+    assert sync.written == []
+    assert not sync.paths.get_page_xml_path("b").exists()
+    assert sync.paths.get_page_xml_path("a").exists()
+    annotations.clear()
+    sync.run()
+    assert not sync.paths.get_page_xml_path("a").exists()
+    assert manual.read_bytes() == b"<manual/>"
+
+
+def test_label_studio_missing_xml_and_changed_images(sync: SimpleNamespace) -> None:
+    sync.tasks[0]["annotations"].append(_annotation(12, "second"))
+    sync.run()
+    sync.paths.get_page_xml_path("a", 1).unlink()
+    sync.run()
+    assert sync.written == ["s0_pga.xml", "s1_pga.xml"]
+    for image in (
+        sync.paths.get_raw_image_path("b"),
+        sync.paths.get_stroke_image_path("b"),
+        sync.paths.get_background_image_path("b"),
+    ):
+        stat = image.stat()
+        os.utime(image, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
+        sync.run()
+        assert sync.written == ["s0_pgb.xml"]
+        assert len(sync.decoded) == 2
+
+
+def test_label_studio_fingerprint_inputs(sync: SimpleNamespace) -> None:
+    sync.run()
+    ann = sync.tasks[0]["annotations"][0]
+    for change in (
+        lambda: ann["result"][0]["value"].update(x=11),
+        lambda: ann["result"][0]["value"].update(rotation=5),
+        lambda: ann.update(id=100),
+        lambda: ann.update(ground_truth=True),
+        lambda: sync.tasks[0]["data"].update(image_url="other/a.png"),
+    ):
+        change()
+        sync.run()
+        assert sync.written == ["s0_pga.xml"]
+    sync.users[1].username = "renamed"
+    sync.run()
+    assert sync.written == ["s0_pga.xml", "s0_pgb.xml"]
+    sync.tasks[0]["meta"] = {"unrelated": True}
+    sync.run()
+    assert sync.written == []
+
+
+def test_label_studio_failed_export_retries_whole_task(sync: SimpleNamespace) -> None:
+    annotations = sync.tasks[0]["annotations"]
+    annotations.append(_annotation(12, "second"))
+    sync.run()
+    annotations[0] = _annotation(11, "changed")
+    annotations[1] = _annotation(12, "invalid\x01")
+    with pytest.raises(ValueError):
+        sync.run()
+    assert sync.written == ["s0_pga.xml", "s1_pga.xml"]
+    manifest = json.loads(sync.manifest.read_text(encoding="utf-8"))
+    assert set(manifest["tasks"]) == {"2"}
+    annotations[:] = [_annotation(11, "café"), _annotation(12, "second")]
+    sync.run()
+    assert sync.written == ["s0_pga.xml", "s1_pga.xml"]
+    assert (
+        load_page_xml(sync.paths.get_page_xml_path("a"), sync.paths).full_transcription
+        == "café"
+    )
+
+
+def test_label_studio_failed_snapshot_preserves_files(sync: SimpleNamespace) -> None:
+    sync.run()
+    before = sync.manifest.read_bytes()
+    sync.tasks[:] = [{"id": 3, "data": {}}]
+    with pytest.raises(ValueError):
+        sync.run()
+    assert sync.manifest.read_bytes() == before
+    assert sync.paths.get_page_xml_path("a").is_file()
+    assert sync.paths.get_page_xml_path("b").is_file()
+    sync.interface.online = False
+    sync.run(force=True)
+    assert sync.manifest.read_bytes() == before
+    assert sync.decoded == []
+    assert sync.written == []
+
+
+def test_label_studio_resumes_after_partial_export(sync: SimpleNamespace) -> None:
+    sync.tasks[1]["annotations"] = [_annotation(22, "invalid\x01")]
+    with pytest.raises(ValueError):
+        sync.run()
+    assert sync.paths.get_page_xml_path("a").is_file()
+    sync.tasks[1]["annotations"] = [_annotation(22, "fixed")]
+    sync.run()
+    assert sync.written == ["s0_pgb.xml"]
+
+
+def test_label_studio_preserves_manual_replacement(sync: SimpleNamespace) -> None:
+    sync.run()
+    path = sync.paths.get_page_xml_path("b")
+    page = make_page(
+        transcriptions=["manual"],
+        polygon_coords=[[(1, 1), (50, 1), (50, 10), (1, 10)]],
+        line_ids=["line"],
+        rotations=[0],
+        page_id="b",
+    )
+    save_page_xml(
+        page,
+        path,
+        raw_image_path=sync.paths.get_raw_image_path("b"),
+        stroke_image_path=sync.paths.get_stroke_image_path("b"),
+        background_image_path=sync.paths.get_background_image_path("b"),
+    )
+    manual = path.read_bytes()
+    with pytest.raises(FileExistsError):
+        sync.run(force=True)
+    sync.tasks.pop()
+    sync.run()
+    assert path.read_bytes() == manual
+
+
+def test_label_studio_ignores_invalid_manifest(sync: SimpleNamespace) -> None:
+    sync.run()
+    sync.manifest.write_text("{", encoding="utf-8")
+    sync.run()
+    assert sync.written == ["s0_pga.xml", "s0_pgb.xml"]
+    manifest = json.loads(sync.manifest.read_text(encoding="utf-8"))
+    manifest["version"] = 2
+    sync.manifest.write_text(json.dumps(manifest), encoding="utf-8")
+    sync.run()
+    assert sync.written == ["s0_pga.xml", "s0_pgb.xml"]
+
+
+def test_label_studio_project_isolation(sync: SimpleNamespace) -> None:
+    sync.run()
+    sync.interface.project_id = 5
+    sync.tasks.pop()
+    sync.run()
+    assert sync.written == ["s0_pga.xml"]
+    assert sync.paths.get_page_xml_path("b").is_file()
+    sync.interface.url = "https://another.invalid"
+    sync.run()
+    assert sync.written == ["s0_pga.xml"]
